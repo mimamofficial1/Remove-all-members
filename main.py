@@ -2,6 +2,7 @@
 # By: MrTamilKiD
 
 import asyncio
+import time
 import os
 import threading
 from datetime import datetime, timedelta
@@ -13,6 +14,8 @@ from pyrogram import Client, filters, enums
 from pyrogram.types import InlineKeyboardButton as Button, InlineKeyboardMarkup as Markup, CallbackQuery
 from pyrogram.errors import FloodWait
 
+import multipost          # post once -> all channels, reply /delete -> removed everywhere
+
 # =========================
 # 🖼️ CONFIGURATION
 # =========================
@@ -22,7 +25,7 @@ API_ID       = int(environ.get("API_ID", 0))
 API_HASH     = environ.get("API_HASH", "")
 BOT_TOKEN    = environ.get("BOT_TOKEN", "")
 OWNER_ID     = int(environ.get("OWNER_ID", "6139759254"))
-UNBAN_USERS  = environ.get("UNBAN_USERS", "True") == "True"
+UNBAN_USERS  = environ.get("UNBAN_USERS", "True").strip().lower() in ("1", "true", "yes", "on")
 MONGODB_URL  = environ.get("MONGODB_URL", "")   # e.g. mongodb+srv://user:pass@cluster.mongodb.net/
 
 # =========================
@@ -39,31 +42,56 @@ def get_db():
     return _mongo_client["cleanerbot"]   # database name
 
 # Collections
-def col_chats():
-    return get_db()["chats"]
-
 def col_schedules():
     return get_db()["scheduled_tasks"]
 
 def col_autodelete():
     return get_db()["autodelete_settings"]
 
-# ── Whitelist ──────────────────────────────────────────────
-def add_chat_db(chat_id):
-    if col_chats().find_one({"chat_id": chat_id}):
+# ── Premium users (replaces the old chat whitelist) ───────
+def col_premium():
+    return get_db()["premium_users"]
+
+def col_pending():
+    return get_db()["pending_unban"]
+
+def add_premium_db(user_id, days=None):
+    expires = (datetime.utcnow() + timedelta(days=days)) if days else None
+    col_premium().update_one({"user_id": user_id},
+                             {"$set": {"expires": expires, "added": datetime.utcnow()}}, upsert=True)
+    return expires
+
+def del_premium_db(user_id):
+    return col_premium().delete_one({"user_id": user_id}).deleted_count > 0
+
+def get_premium_doc(user_id):
+    return col_premium().find_one({"user_id": user_id})
+
+def is_premium_user(user_id):
+    """The owner is always premium. Others: a saved premium that has not expired."""
+    if user_id == OWNER_ID:
+        return True
+    doc = get_premium_doc(user_id)
+    if not doc:
         return False
-    col_chats().insert_one({"chat_id": chat_id})
-    return True
+    exp = doc.get("expires")
+    return exp is None or exp > datetime.utcnow()
 
-def del_chat_db(chat_id):
-    result = col_chats().delete_one({"chat_id": chat_id})
-    return result.deleted_count > 0
+def list_premium_db():
+    return list(col_premium().find({}, {"_id": 0}))
 
-def get_allowed_chats():
-    return [doc["chat_id"] for doc in col_chats().find()]
+# users removed by the bot but not unbanned yet (kept in the database so nobody stays banned after a crash)
+def pending_add(chat_id, user_ids):
+    if user_ids:
+        col_pending().update_one({"chat_id": chat_id}, {"$addToSet": {"ids": {"$each": list(user_ids)}}}, upsert=True)
 
-def is_chat_allowed(chat_id):
-    return bool(col_chats().find_one({"chat_id": chat_id}))
+def pending_remove(chat_id, user_ids):
+    if user_ids:
+        col_pending().update_one({"chat_id": chat_id}, {"$pullAll": {"ids": list(user_ids)}})
+
+def pending_get(chat_id):
+    doc = col_pending().find_one({"chat_id": chat_id})
+    return list(doc.get("ids", [])) if doc else []
 
 # ── Scheduled tasks ────────────────────────────────────────
 def add_schedule(chat_id, run_at: datetime, requested_by: int):
@@ -132,40 +160,199 @@ threading.Thread(target=run_flask, daemon=True).start()
 # 🤖 BOT CLIENT
 # =========================
 app = Client("bot", api_id=API_ID, api_hash=API_HASH, bot_token=BOT_TOKEN)
+multipost.setup(app, OWNER_ID, get_db)
+
+# =========================
+# 💎 WHO MAY USE THE BOT
+# =========================
+CONTACT_URL = "https://t.me/mimam_officialx"
+NO_PREMIUM = (
+    "❌ **Premium chahiye!**\n"
+    "Ye bot sirf **premium users** ke liye hai, aur aapko is chat ka **admin** bhi hona chahiye.\n"
+    f"💎 Premium lene ke liye contact karo: {CONTACT_URL}"
+)
+_admin_cache = {}          # chat_id -> (time, [admin user ids])
+ADMIN_CACHE_TTL = 60
+
+async def get_admin_ids(client, chat_id):
+    hit = _admin_cache.get(chat_id)
+    if hit and time.time() - hit[0] < ADMIN_CACHE_TTL:
+        return hit[1]
+    ids = []
+    async for m in client.get_chat_members(chat_id, filter=enums.ChatMembersFilter.ADMINISTRATORS):
+        if m.user and not m.user.is_bot:
+            ids.append(m.user.id)
+    _admin_cache[chat_id] = (time.time(), ids)
+    return ids
+
+async def is_authorized(client, chat_id, user_id=None):
+    """user_id given  -> the owner, or a premium user who is an admin of this chat.
+       user_id None   -> a post made by the channel itself / an anonymous admin: allowed when one of the
+                         chat's admins is premium (or the owner)."""
+    if user_id and user_id == OWNER_ID:
+        return True
+    try:
+        admins = await get_admin_ids(client, chat_id)
+    except Exception:
+        return False
+    if user_id:
+        return user_id in admins and await asyncio.to_thread(is_premium_user, user_id)
+    for a in admins:
+        if await asyncio.to_thread(is_premium_user, a):
+            return True
+    return False
+
+async def deny(message):
+    await message.reply(NO_PREMIUM, disable_web_page_preview=True)
+
+def sender_id(message):
+    return message.from_user.id if message.from_user else None
 
 # =========================
 # 🔥 CORE REMOVE ALL MEMBERS
 # =========================
-async def do_remove_all(client: Client, chat_id: int, notify_msg=None):
-    count = 0
-    async for member in client.get_chat_members(chat_id):
-        if member.status in (enums.ChatMemberStatus.ADMINISTRATOR, enums.ChatMemberStatus.OWNER):
-            continue
+async def _try(call, *args):
+    """One Telegram call with patience: waits out FloodWait and retries real errors twice."""
+    errors = 0
+    for _ in range(15):
         try:
-            await client.ban_chat_member(chat_id, member.user.id)
-            count += 1
-            if notify_msg and count % 20 == 0:
-                try:
-                    await notify_msg.edit(f"🔥 Removing... {count}")
-                except Exception:
-                    pass
+            return True, await call(*args)
         except FloodWait as e:
-            await asyncio.sleep(e.value)
+            await asyncio.sleep(e.value + 1)
+        except Exception:
+            errors += 1
+            if errors >= 3:
+                return False, None
+            await asyncio.sleep(1)
+    return False, None
+
+async def _edit(notify_msg, text):
+    if notify_msg:
+        try:
+            await notify_msg.edit(text)
         except Exception:
             pass
 
+async def scan_members(client, chat_id):
+    """Ids of every member who is not an admin / owner (the member list may come in parts)."""
+    ids = []
+    async for m in client.get_chat_members(chat_id):
+        if m.status in (enums.ChatMemberStatus.ADMINISTRATOR, enums.ChatMemberStatus.OWNER):
+            continue
+        if m.user:
+            ids.append(m.user.id)
+    return ids
+
+async def do_remove_all(client: Client, chat_id: int, notify_msg=None):
+    """Remove every non-admin member until nobody is left, and (UNBAN_USERS) unban every one of them.
+    Returns {"removed", "unbanned", "left", "unban_failed"}."""
+    removed_ids, banned_ours = set(), set()
+
+    # people a previous run could not unban
+    pend = set(await asyncio.to_thread(pending_get, chat_id)) if UNBAN_USERS else set()
+    banned_ours |= pend
+
+    for rnd in range(12):                     # scan again and again: Telegram shows the list in parts
+        try:
+            ids = [u for u in await scan_members(client, chat_id) if u not in removed_ids]
+        except Exception:
+            if rnd == 0:
+                raise
+            break
+        if not ids:
+            break
+        progress = 0
+        for uid in ids:
+            ok, _r = await _try(client.ban_chat_member, chat_id, uid)
+            if ok:
+                removed_ids.add(uid)
+                progress += 1
+                if UNBAN_USERS:
+                    banned_ours.add(uid)
+                    ok2, _r = await _try(client.unban_chat_member, chat_id, uid)
+                    if ok2:
+                        banned_ours.discard(uid)
+                if progress % 25 == 0:
+                    await _edit(notify_msg, f"🔥 Removing... {len(removed_ids)}")
+            await asyncio.sleep(0.08)          # gentle pace, fewer flood limits
+        if progress == 0:
+            break
+
+    unban_failed = 0
     if UNBAN_USERS:
-        if notify_msg:
+        await _edit(notify_msg, f"✅ Removed {len(removed_ids)}. Unban check chal raha hai...")
+        for _ in range(4):                     # sweep: whoever is still banned gets unbanned again
+            still = set(banned_ours)
             try:
-                await notify_msg.edit(f"✅ Removed {count}. Unbanning...")
+                async for m in client.get_chat_members(chat_id, filter=enums.ChatMembersFilter.BANNED):
+                    if m.user and (m.user.id in removed_ids or m.user.id in pend):
+                        still.add(m.user.id)
             except Exception:
                 pass
-        async for member in client.get_chat_members(chat_id, filter=enums.ChatMembersFilter.BANNED):
-            try:
-                await client.unban_chat_member(chat_id, member.user.id)
-            except Exception:
-                pass
-    return count
+            if not still:
+                break
+            for uid in still:
+                ok, _r = await _try(client.unban_chat_member, chat_id, uid)
+                if ok:
+                    banned_ours.discard(uid)
+                else:
+                    banned_ours.add(uid)
+            if not banned_ours:
+                break
+            await asyncio.sleep(2)
+        unban_failed = len(banned_ours)
+        done = list((removed_ids | pend) - banned_ours)
+        await asyncio.to_thread(pending_remove, chat_id, done)
+        await asyncio.to_thread(pending_add, chat_id, list(banned_ours))
+    try:
+        left = len(await scan_members(client, chat_id))
+    except Exception:
+        left = 0
+    return {"removed": len(removed_ids), "unbanned": (len(removed_ids) - unban_failed) if UNBAN_USERS else 0,
+            "left": left, "unban_failed": unban_failed}
+
+async def do_unban_all(client: Client, chat_id: int, notify_msg=None):
+    """Unban EVERY banned user of the chat (also old leftovers). Returns (unbanned, failed)."""
+    ids = set(await asyncio.to_thread(pending_get, chat_id))
+    try:
+        async for m in client.get_chat_members(chat_id, filter=enums.ChatMembersFilter.BANNED):
+            if m.user:
+                ids.add(m.user.id)
+    except Exception:
+        pass
+    ok_count, failed = 0, []
+    for i, uid in enumerate(ids, 1):
+        ok, _r = await _try(client.unban_chat_member, chat_id, uid)
+        if ok:
+            ok_count += 1
+        else:
+            failed.append(uid)
+        if i % 25 == 0:
+            await _edit(notify_msg, f"🔓 Unbanning... {ok_count}/{len(ids)}")
+        await asyncio.sleep(0.08)
+    await asyncio.to_thread(pending_remove, chat_id, [u for u in ids if u not in failed])
+    return ok_count, failed
+
+def remove_report(title, res):
+    text = f"{title}\n🗑 Removed: **{res['removed']}**"
+    if UNBAN_USERS:
+        text += f"\n🔓 Unbanned: **{res['unbanned']}**"
+    if res["left"]:
+        text += f"\n⚠️ Abhi bhi channel mein: **{res['left']}** (dobara `/remove_all` chala sakte ho)"
+    if res["unban_failed"]:
+        text += f"\n⚠️ Unban nahi hue: **{res['unban_failed']}** (`/unban_all` se dobara try karo)"
+    return text
+
+async def delete_batch(client, chat_id, batch):
+    """delete_messages that waits out FloodWait instead of dropping the batch."""
+    for _ in range(6):
+        try:
+            return await client.delete_messages(chat_id, batch)
+        except FloodWait as e:
+            await asyncio.sleep(e.value + 1)
+        except Exception:
+            return 0
+    return 0
 
 # =========================
 # ⏰ SCHEDULED REMOVE RUNNER
@@ -174,12 +361,17 @@ async def scheduled_remove_task(client: Client, chat_id: int, delay_seconds: flo
     await asyncio.sleep(delay_seconds)
     del_schedule(chat_id)
     active_tasks.pop(chat_id, None)
-    if not is_chat_allowed(chat_id):
+    # premium is checked again when the timer ends (requested_by 0 = made by the channel itself)
+    if not await is_authorized(client, chat_id, requested_by or None):
+        try:
+            await client.send_message(chat_id, "❌ Scheduled remove cancel: premium abhi active nahi hai.")
+        except Exception:
+            pass
         return
     try:
-        msg   = await client.send_message(chat_id, "⏰ **Scheduled Remove Started!**\n🛡️ Admins safe hain.")
-        count = await do_remove_all(client, chat_id, notify_msg=msg)
-        await msg.edit(f"✅ **Scheduled Clean Complete!**\n🗑 Total Removed: **{count}**")
+        msg = await client.send_message(chat_id, "⏰ **Scheduled Remove Started!**\n🛡️ Admins safe hain.")
+        res = await do_remove_all(client, chat_id, notify_msg=msg)
+        await msg.edit(remove_report("✅ **Scheduled Clean Complete!**", res))
     except Exception as e:
         try:
             await client.send_message(chat_id, f"❌ Scheduled remove failed: {e}")
@@ -204,17 +396,21 @@ async def start(client, message):
         caption=(
             "👋 **Hi! I'm the Ultimate Channel Cleaner Bot.**\n\n"
             "**👑 Owner Commands (PM):**\n"
-            "🔹 `/add <chat_id>` — Whitelist mein add karo\n"
-            "🔹 `/remove <chat_id>` — Whitelist se hatao\n"
-            "🔹 `/list` — Allowed chats dekho\n\n"
+            "🔹 `/addpremium <user_id> [days]` — User ko premium do\n"
+            "🔹 `/delpremium <user_id>` — Premium hatao\n"
+            "🔹 `/premiumlist` — Premium users dekho\n\n"
+            "💎 Bot sirf **premium + chat admin** chala sakta hai.\n\n"
             "**📢 Channel Commands:**\n"
             "🔹 `/remove_all` — Sabhi members remove karo\n"
+            "🔹 `/unban_all` — Sabhi banned users unban karo\n"
             "🔹 `/schedule_remove <minutes>` — X mins baad auto remove\n"
             "🔹 `/cancel_remove` — Scheduled remove cancel karo\n"
             "🔹 `/check_schedule` — Timer status dekho\n\n"
             "**🗑️ Message Delete Commands:**\n"
             "🔹 `/delall` — Channel ke SAARE messages delete karo\n"
             "🔹 `/delfrom` — Reply karke bhejo, us se aage sab delete\n\n"
+            "**📨 Multi-Post (Owner):**\n"
+            "🔹 `/mhelp` — Ek post saare channels mein + /delete\n\n"
             "**⏱️ Auto-Delete:**\n"
             "🔹 `/settime 10 s` → 10 sec baad delete\n"
             "🔹 `/settime 5 m` → 5 min baad delete\n"
@@ -233,39 +429,60 @@ async def start(client, message):
 # =========================
 # 🎮 OWNER COMMANDS
 # =========================
-@app.on_message(filters.command("add") & filters.user(OWNER_ID))
-async def add_chat_cmd(client, message):
-    target_id = message.chat.id
-    if len(message.command) > 1:
-        try:
-            target_id = int(message.command[1])
-        except Exception:
-            return await message.reply("❌ Invalid ID.")
-    if add_chat_db(target_id):
-        await message.reply(f"✅ **Authorized!**\nChat ID `{target_id}` added.")
-    else:
-        await message.reply(f"⚠️ Chat `{target_id}` already authorized.")
+def _fmt_expiry(exp):
+    return "hamesha ke liye" if not exp else exp.strftime("%d %b %Y %H:%M UTC")
 
-@app.on_message(filters.command("remove") & filters.user(OWNER_ID))
-async def del_chat_cmd(client, message):
-    target_id = message.chat.id
-    if len(message.command) > 1:
-        try:
-            target_id = int(message.command[1])
-        except Exception:
-            return await message.reply("❌ Invalid ID.")
-    if del_chat_db(target_id):
-        await message.reply(f"❌ **Removed!**\nChat ID `{target_id}` deleted.")
-    else:
-        await message.reply("⚠️ ID not found.")
+@app.on_message(filters.command("addpremium") & filters.user(OWNER_ID))
+async def add_premium_cmd(client, message):
+    """/addpremium <user_id> [days]  (or reply to the user's message)"""
+    args = message.command[1:]
+    target = None
+    if message.reply_to_message and message.reply_to_message.from_user:
+        target = message.reply_to_message.from_user.id
+    elif args and args[0].lstrip("-").isdigit():
+        target, args = int(args[0]), args[1:]
+    if not target:
+        return await message.reply("⚠️ Use: `/addpremium <user_id> [days]`\nJaise: `/addpremium 123456789 30`")
+    days = None
+    if args:
+        if not args[0].isdigit() or int(args[0]) <= 0:
+            return await message.reply("❌ Din ek number hona chahiye. Jaise `30`.")
+        days = int(args[0])
+    exp = await asyncio.to_thread(add_premium_db, target, days)
+    await message.reply(f"💎 **Premium add ho gaya!**\n👤 User: `{target}`\n⏳ Kab tak: **{_fmt_expiry(exp)}**")
 
-@app.on_message(filters.command("list") & filters.user(OWNER_ID))
-async def list_chats(client, message):
-    chats = get_allowed_chats()
-    if not chats:
-        return await message.reply("📂 No authorized chats.")
-    text = "📋 **Allowed Chats:**\n\n" + "\n".join([f"🆔 `{cid}`" for cid in chats])
-    await message.reply(text)
+@app.on_message(filters.command("delpremium") & filters.user(OWNER_ID))
+async def del_premium_cmd(client, message):
+    args = message.command[1:]
+    target = int(args[0]) if args and args[0].lstrip("-").isdigit() else (
+        message.reply_to_message.from_user.id if message.reply_to_message and message.reply_to_message.from_user else None)
+    if not target:
+        return await message.reply("⚠️ Use: `/delpremium <user_id>`")
+    ok = await asyncio.to_thread(del_premium_db, target)
+    await message.reply(f"❌ **Premium hata diya.**\nUser `{target}`" if ok else "⚠️ Ye user premium list mein nahi hai.")
+
+@app.on_message(filters.command("premiumlist") & filters.user(OWNER_ID))
+async def premium_list_cmd(client, message):
+    docs = await asyncio.to_thread(list_premium_db)
+    if not docs:
+        return await message.reply("📂 Abhi koi premium user nahi hai.")
+    now = datetime.utcnow()
+    lines = []
+    for d in docs[:60]:
+        exp = d.get("expires")
+        state = "🔴 expired" if exp and exp <= now else "🟢"
+        lines.append(f"{state} `{d['user_id']}` — {_fmt_expiry(exp)}")
+    await message.reply(f"💎 **Premium Users ({len(docs)}):**\n\n" + "\n".join(lines))
+
+@app.on_message(filters.command(["mypremium", "premium"]) & filters.private)
+async def my_premium_cmd(client, message):
+    uid = message.from_user.id
+    if uid == OWNER_ID:
+        return await message.reply("👑 Aap owner ho, aapko premium ki zaroorat nahi.")
+    doc = await asyncio.to_thread(get_premium_doc, uid)
+    if doc and (not doc.get("expires") or doc["expires"] > datetime.utcnow()):
+        return await message.reply(f"💎 **Aap premium ho.**\n⏳ Kab tak: **{_fmt_expiry(doc.get('expires'))}**")
+    await message.reply(NO_PREMIUM, disable_web_page_preview=True)
 
 # =========================
 # 🗑️ DELETE ALL MESSAGES — /delall
@@ -274,8 +491,8 @@ async def list_chats(client, message):
 async def delall_cmd(client, message):
     chat_id = message.chat.id
 
-    if not is_chat_allowed(chat_id):
-        return await message.reply(f"❌ **Unauthorized!**\nChat ID `{chat_id}` whitelist mein nahi hai.")
+    if not await is_authorized(client, chat_id, sender_id(message)):
+        return await deny(message)
 
     user_id = message.from_user.id if message.from_user else 0
     await message.reply(
@@ -290,6 +507,8 @@ async def delall_cmd(client, message):
 
 @app.on_callback_query(filters.regex(r"^delall_(yes|no)_"))
 async def delall_callback(client, callback: CallbackQuery):
+    if not await is_authorized(client, callback.message.chat.id, callback.from_user.id):
+        return await callback.answer("❌ Sirf premium admin hi ye kar sakta hai!", show_alert=True)
     parts     = callback.data.split("_")
     action    = parts[1]
     auth_user = int(parts[2])
@@ -309,13 +528,7 @@ async def delall_callback(client, callback: CallbackQuery):
     for msg_id in range(1, current_id + 1):
         batch.append(msg_id)
         if len(batch) == 100:
-            try:
-                deleted = await client.delete_messages(chat_id, batch)
-                count += deleted
-            except FloodWait as e:
-                await asyncio.sleep(e.value)
-            except Exception:
-                pass
+            count += await delete_batch(client, chat_id, batch)
             batch = []
             if count % 500 == 0 and count > 0:
                 try:
@@ -324,11 +537,7 @@ async def delall_callback(client, callback: CallbackQuery):
                     pass
 
     if batch:
-        try:
-            deleted = await client.delete_messages(chat_id, batch)
-            count += deleted
-        except Exception:
-            pass
+        count += await delete_batch(client, chat_id, batch)
 
     try:
         await msg.edit(f"✅ **Delete Complete!**\n🗑 Messages Deleted: **{count}**")
@@ -342,8 +551,8 @@ async def delall_callback(client, callback: CallbackQuery):
 async def delfrom_cmd(client, message):
     chat_id = message.chat.id
 
-    if not is_chat_allowed(chat_id):
-        return await message.reply(f"❌ **Unauthorized!**\nChat ID `{chat_id}` whitelist mein nahi hai.")
+    if not await is_authorized(client, chat_id, sender_id(message)):
+        return await deny(message)
 
     if not message.reply_to_message:
         return await message.reply(
@@ -366,6 +575,8 @@ async def delfrom_cmd(client, message):
 
 @app.on_callback_query(filters.regex(r"^delfrom_(yes|no)_"))
 async def delfrom_callback(client, callback: CallbackQuery):
+    if not await is_authorized(client, callback.message.chat.id, callback.from_user.id):
+        return await callback.answer("❌ Sirf premium admin hi ye kar sakta hai!", show_alert=True)
     parts  = callback.data.split("_")
     action = parts[1]
 
@@ -390,13 +601,7 @@ async def delfrom_callback(client, callback: CallbackQuery):
     for msg_id in range(from_msg_id, current_id + 1):
         batch.append(msg_id)
         if len(batch) == 100:
-            try:
-                deleted = await client.delete_messages(chat_id, batch)
-                count += deleted
-            except FloodWait as e:
-                await asyncio.sleep(e.value)
-            except Exception:
-                pass
+            count += await delete_batch(client, chat_id, batch)
             batch = []
             if count % 300 == 0 and count > 0:
                 try:
@@ -405,11 +610,7 @@ async def delfrom_callback(client, callback: CallbackQuery):
                     pass
 
     if batch:
-        try:
-            deleted = await client.delete_messages(chat_id, batch)
-            count += deleted
-        except Exception:
-            pass
+        count += await delete_batch(client, chat_id, batch)
 
     try:
         await msg.edit(
@@ -425,6 +626,8 @@ async def delfrom_callback(client, callback: CallbackQuery):
 # =========================
 @app.on_message(filters.command("settime") & (filters.group | filters.channel))
 async def settime_cmd(client, message):
+    if not await is_authorized(client, message.chat.id, sender_id(message)):
+        return await deny(message)
     if len(message.command) < 2:
         return await message.reply(
             "⚠️ **Usage:** `/settime <value> [s/m/h]`\n\n"
@@ -475,6 +678,8 @@ async def gettime_cmd(client, message):
 
 @app.on_message(filters.command("enable") & (filters.group | filters.channel))
 async def enable_cmd(client, message):
+    if not await is_authorized(client, message.chat.id, sender_id(message)):
+        return await deny(message)
     toggle_autodelete(message.chat.id, True)
     row = get_autodelete(message.chat.id)
     d   = row[0] if row else 60
@@ -483,6 +688,8 @@ async def enable_cmd(client, message):
 
 @app.on_message(filters.command("disable") & (filters.group | filters.channel))
 async def disable_cmd(client, message):
+    if not await is_authorized(client, message.chat.id, sender_id(message)):
+        return await deny(message)
     toggle_autodelete(message.chat.id, False)
     await message.reply("🔴 **Auto-Delete Disabled!**")
 
@@ -497,8 +704,8 @@ async def show_id_cmd(client, message):
 @app.on_message(filters.command("schedule_remove") & (filters.group | filters.channel))
 async def schedule_remove_cmd(client, message):
     chat_id = message.chat.id
-    if not is_chat_allowed(chat_id):
-        return await message.reply(f"❌ **Unauthorized!**\nChat ID `{chat_id}` whitelist mein nahi hai.")
+    if not await is_authorized(client, chat_id, sender_id(message)):
+        return await deny(message)
 
     if len(message.command) < 2:
         return await message.reply(
@@ -520,7 +727,7 @@ async def schedule_remove_cmd(client, message):
         del_schedule(chat_id)
 
     run_at = datetime.utcnow() + timedelta(minutes=minutes)
-    req_by = message.from_user.id if message.from_user else OWNER_ID
+    req_by = message.from_user.id if message.from_user else 0
     add_schedule(chat_id, run_at, req_by)
 
     loop = asyncio.get_event_loop()
@@ -544,6 +751,8 @@ async def schedule_remove_cmd(client, message):
 
 @app.on_message(filters.command("cancel_remove") & (filters.group | filters.channel))
 async def cancel_remove_cmd(client, message):
+    if not await is_authorized(client, message.chat.id, sender_id(message)):
+        return await deny(message)
     chat_id = message.chat.id
     if chat_id not in active_tasks and not get_schedule(chat_id):
         return await message.reply("ℹ️ Koi scheduled remove nahi mila.")
@@ -578,8 +787,8 @@ async def check_schedule_cmd(client, message):
 @app.on_message(filters.command(["remove_all", "banall"]) & (filters.group | filters.channel))
 async def remove_all_handler(client, message):
     chat_id = message.chat.id
-    if not is_chat_allowed(chat_id):
-        return await message.reply(f"❌ **Unauthorized!**\nChat ID `{chat_id}` whitelist mein nahi hai.")
+    if not await is_authorized(client, chat_id, sender_id(message)):
+        return await deny(message)
 
     try:
         bot = await client.get_chat_member(chat_id, "me")
@@ -597,8 +806,22 @@ async def remove_all_handler(client, message):
         ])
     )
 
+@app.on_message(filters.command("unban_all") & (filters.group | filters.channel))
+async def unban_all_handler(client, message):
+    chat_id = message.chat.id
+    if not await is_authorized(client, chat_id, sender_id(message)):
+        return await deny(message)
+    msg = await message.reply("🔓 **Unban shuru...**\nIs chat ke SAARE banned users unban honge.")
+    ok, failed = await do_unban_all(client, chat_id, notify_msg=msg)
+    text = f"✅ **Unban Complete!**\n🔓 Unbanned: **{ok}**"
+    if failed:
+        text += f"\n⚠️ Unban nahi hue: **{len(failed)}**"
+    await _edit(msg, text)
+
 @app.on_callback_query(filters.regex(r"^ban_(yes|no)_"))
 async def ban_callback(client, callback: CallbackQuery):
+    if not await is_authorized(client, callback.message.chat.id, callback.from_user.id):
+        return await callback.answer("❌ Sirf premium admin hi ye kar sakta hai!", show_alert=True)
     parts     = callback.data.split("_")
     action    = parts[1]
     auth_user = int(parts[2])
@@ -607,8 +830,8 @@ async def ban_callback(client, callback: CallbackQuery):
     if action == "no":
         return await callback.message.edit("❌ Cancelled.")
     msg   = await callback.message.edit("🚀 **Processing...**\n🛡️ Admins safe hain.")
-    count = await do_remove_all(client, callback.message.chat.id, notify_msg=msg)
-    await msg.edit(f"✅ **Clean Complete!**\n🗑 Total Removed: **{count}**")
+    res = await do_remove_all(client, callback.message.chat.id, notify_msg=msg)
+    await _edit(msg, remove_report("✅ **Clean Complete!**", res))
 
 # =========================
 # 🗑️ AUTO-DELETE MESSAGE LISTENER
