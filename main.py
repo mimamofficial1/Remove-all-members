@@ -27,6 +27,7 @@ BOT_TOKEN    = environ.get("BOT_TOKEN", "")
 OWNER_ID     = int(environ.get("OWNER_ID", "6139759254"))
 UNBAN_USERS  = environ.get("UNBAN_USERS", "True").strip().lower() in ("1", "true", "yes", "on")
 MONGODB_URL  = environ.get("MONGODB_URL", "")   # e.g. mongodb+srv://user:pass@cluster.mongodb.net/
+LOG_CHANNEL_ID = int(environ.get("LOG_CHANNEL_ID", "0") or 0)  # bot har action yahan bhejega (optional)
 
 # =========================
 # 🗄️ MONGODB SETUP
@@ -160,7 +161,6 @@ threading.Thread(target=run_flask, daemon=True).start()
 # 🤖 BOT CLIENT
 # =========================
 app = Client("bot", api_id=API_ID, api_hash=API_HASH, bot_token=BOT_TOKEN)
-multipost.setup(app, OWNER_ID, get_db)
 
 # =========================
 # 💎 WHO MAY USE THE BOT
@@ -207,6 +207,24 @@ async def deny(message):
 
 def sender_id(message):
     return message.from_user.id if message.from_user else None
+
+def _who(user):
+    if not user:
+        return "unknown"
+    name = user.first_name or ""
+    uname = f"@{user.username}" if user.username else ""
+    return f"{name} {uname} (`{user.id}`)".strip()
+
+async def log_event(client, text):
+    """Bot jo bhi karta hai wo LOG_CHANNEL_ID par bhej deta hai (agar set ho). Fail chup-chaap ignore hota hai."""
+    if not LOG_CHANNEL_ID:
+        return
+    try:
+        await client.send_message(LOG_CHANNEL_ID, text, disable_web_page_preview=True)
+    except Exception:
+        pass
+
+multipost.setup(app, OWNER_ID, get_db, is_premium_user, log_event)
 
 # =========================
 # 🔥 CORE REMOVE ALL MEMBERS
@@ -372,6 +390,10 @@ async def scheduled_remove_task(client: Client, chat_id: int, delay_seconds: flo
         msg = await client.send_message(chat_id, "⏰ **Scheduled Remove Started!**\n🛡️ Admins safe hain.")
         res = await do_remove_all(client, chat_id, notify_msg=msg)
         await msg.edit(remove_report("✅ **Scheduled Clean Complete!**", res))
+        await log_event(client,
+            f"⏰ **Scheduled remove ran** (requested by `{requested_by}`)\n"
+            f"📍 Chat: `{chat_id}`\n"
+            f"🗑 Removed: **{res['removed']}** | Left: **{res['left']}**")
     except Exception as e:
         try:
             await client.send_message(chat_id, f"❌ Scheduled remove failed: {e}")
@@ -450,6 +472,7 @@ async def add_premium_cmd(client, message):
         days = int(args[0])
     exp = await asyncio.to_thread(add_premium_db, target, days)
     await message.reply(f"💎 **Premium add ho gaya!**\n👤 User: `{target}`\n⏳ Kab tak: **{_fmt_expiry(exp)}**")
+    await log_event(client, f"💎 **/addpremium** `{target}` by {_who(message.from_user)}\n⏳ Kab tak: **{_fmt_expiry(exp)}**")
 
 @app.on_message(filters.command("delpremium") & filters.user(OWNER_ID))
 async def del_premium_cmd(client, message):
@@ -460,6 +483,8 @@ async def del_premium_cmd(client, message):
         return await message.reply("⚠️ Use: `/delpremium <user_id>`")
     ok = await asyncio.to_thread(del_premium_db, target)
     await message.reply(f"❌ **Premium hata diya.**\nUser `{target}`" if ok else "⚠️ Ye user premium list mein nahi hai.")
+    if ok:
+        await log_event(client, f"❌ **/delpremium** `{target}` by {_who(message.from_user)}")
 
 @app.on_message(filters.command("premiumlist") & filters.user(OWNER_ID))
 async def premium_list_cmd(client, message):
@@ -543,6 +568,10 @@ async def delall_callback(client, callback: CallbackQuery):
         await msg.edit(f"✅ **Delete Complete!**\n🗑 Messages Deleted: **{count}**")
     except Exception:
         pass
+    await log_event(client,
+        f"🗑 **/delall** by {_who(callback.from_user)}\n"
+        f"📍 Chat: {callback.message.chat.title or chat_id} (`{chat_id}`)\n"
+        f"🗑 Deleted: **{count}** messages (sabhi members ke)")
 
 # =========================
 # 🗑️ DELETE FROM MESSAGE — /delfrom
@@ -620,6 +649,10 @@ async def delfrom_callback(client, callback: CallbackQuery):
         )
     except Exception:
         pass
+    await log_event(client,
+        f"🗑 **/delfrom** by {_who(callback.from_user)}\n"
+        f"📍 Chat: {callback.message.chat.title or chat_id} (`{chat_id}`)\n"
+        f"🗑 Deleted: **{count}** messages (sabhi members ke) from ID `{from_msg_id}`")
 
 # =========================
 # 🗑️ AUTO-DELETE COMMANDS
@@ -748,6 +781,10 @@ async def schedule_remove_cmd(client, message):
         f"📅 At (UTC): `{run_at.strftime('%Y-%m-%d %H:%M:%S')}`\n"
         f"🛡️ Admins safe rahenge.\n\nCancel: `/cancel_remove`"
     )
+    await log_event(client,
+        f"⏰ **/schedule_remove {minutes}m** by {_who(message.from_user)}\n"
+        f"📍 Chat: {message.chat.title or chat_id} (`{chat_id}`)\n"
+        f"📅 Runs at (UTC): `{run_at.strftime('%Y-%m-%d %H:%M:%S')}`")
 
 @app.on_message(filters.command("cancel_remove") & (filters.group | filters.channel))
 async def cancel_remove_cmd(client, message):
@@ -761,6 +798,9 @@ async def cancel_remove_cmd(client, message):
         active_tasks.pop(chat_id, None)
     del_schedule(chat_id)
     await message.reply("✅ **Scheduled remove cancel ho gaya!**")
+    await log_event(client,
+        f"🚫 **/cancel_remove** by {_who(message.from_user)}\n"
+        f"📍 Chat: {message.chat.title or chat_id} (`{chat_id}`)")
 
 @app.on_message(filters.command("check_schedule") & (filters.group | filters.channel))
 async def check_schedule_cmd(client, message):
@@ -817,6 +857,10 @@ async def unban_all_handler(client, message):
     if failed:
         text += f"\n⚠️ Unban nahi hue: **{len(failed)}**"
     await _edit(msg, text)
+    await log_event(client,
+        f"🔓 **/unban_all** by {_who(message.from_user)}\n"
+        f"📍 Chat: {message.chat.title or chat_id} (`{chat_id}`)\n"
+        f"✅ Unbanned: **{ok}** | Failed: **{len(failed)}**")
 
 @app.on_callback_query(filters.regex(r"^ban_(yes|no)_"))
 async def ban_callback(client, callback: CallbackQuery):
@@ -832,6 +876,10 @@ async def ban_callback(client, callback: CallbackQuery):
     msg   = await callback.message.edit("🚀 **Processing...**\n🛡️ Admins safe hain.")
     res = await do_remove_all(client, callback.message.chat.id, notify_msg=msg)
     await _edit(msg, remove_report("✅ **Clean Complete!**", res))
+    await log_event(client,
+        f"🔥 **/remove_all** by {_who(callback.from_user)}\n"
+        f"📍 Chat: {callback.message.chat.title or callback.message.chat.id} (`{callback.message.chat.id}`)\n"
+        f"🗑 Removed: **{res['removed']}** | Left: **{res['left']}**")
 
 # =========================
 # 🗑️ AUTO-DELETE MESSAGE LISTENER
