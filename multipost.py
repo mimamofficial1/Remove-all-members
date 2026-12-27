@@ -42,13 +42,40 @@ GAP = 0.3              # pause between channels (Telegram flood limits)
 PLAIN = enums.ParseMode.DISABLED if hasattr(enums.ParseMode, "DISABLED") else None
 
 HELP = (
-    "<b>📨 Multi-Post</b>\n\n"
-    "• <code>/addchannel &lt;id ya @username&gt;</code> — apni list mein channel jodo (bot admin ho: post + delete right)\n"
-    "• <code>/delchannel &lt;id&gt;</code> — apni list se channel hatao\n"
-    "• <code>/channels</code> — tumhare channels ki list\n\n"
-    "Bot ko post bhejo (text, photo, video, file, album) — wo <b>sirf tumhare channels</b> mein copy ho jayegi.\n"
-    "Delete karne ke liye us post ko <b>reply karke</b> <code>/delete</code> bhejo.\n\n"
-    "• <code>/pause</code> — tumhari posting band, <code>/resume</code> — wapas chalu"
+    "<b>📨 Multi-Post — ek post, saare channels mein</b>\n\n"
+    "Ye feature tumhe apne <b>saare channels ek saath manage</b> karne deta hai. Jo bhi tum bot ko "
+    "DM mein bhejoge, wo turant <b>tumhare jode hue har channel</b> mein copy ho jayega — alag-alag "
+    "jaake post karne ki zaroorat nahi. Ye sirf <b>tumhara apna</b> set up hai: tumhare channels, "
+    "tumhari posts, tumhara pause/resume — kisi aur premium user ke channels se koi lena-dena nahi.\n\n"
+
+    "<b>1️⃣ Pehle apne channels jodo</b>\n"
+    "• <code>/addchannel &lt;id ya @username&gt;</code>\n"
+    "   ↳ Channel ka ID ya public username do. <b>Zaroori:</b> us channel mein bot ko pehle khud "
+    "<u>admin</u> banao, aur usko kam se kam ye 2 rights do:\n"
+    "      – <i>Post messages</i> (taaki bot post kar sake)\n"
+    "      – <i>Delete messages</i> (taaki baad mein /delete chal sake)\n"
+    "   ↳ Bot check karega ki wo admin hai ya nahi, aur agar koi right missing hui to warning dega.\n"
+    "• <code>/channels</code> — tumhare saare jode hue channels ki list (naam + ID ke saath) dekho\n"
+    "• <code>/delchannel &lt;id&gt;</code> — kisi channel ko apni list se hatao (channel se bot ko remove karne ki zaroorat nahi, bas yahan se unlink ho jayega)\n\n"
+
+    "<b>2️⃣ Ab post bhejo</b>\n"
+    "Bot ko normal message ki tarah bhejo — <b>text, photo, video, document/file, voice, poll, "
+    "ya pura album</b> (multiple photos/videos ek saath) — sab chalega. Bot usey copy karke "
+    "<b>tumhare har channel mein ek saath</b> daal dega, bina \"Forwarded from\" tag ke (bilkul original post jaisa lagega). "
+    "Kaam poora hone par bot batayega: <i>\"✅ X/Y channels mein post ho gayi\"</i>.\n\n"
+
+    "<b>3️⃣ Post delete karni ho?</b>\n"
+    "Jis post ko hatana hai, <b>usi ko reply karke</b> <code>/delete</code> bhejo. Bot wahi copy "
+    "<b>sirf tumhare channels</b> se dhoondh kar delete karega — kisi aur ki post ya message ko "
+    "haath nahi lagayega. (Is wajah se zaroori hai ki channel mein bot ke paas delete right ho.)\n\n"
+
+    "<b>4️⃣ Posting ko control karo</b>\n"
+    "• <code>/pause</code> — agar tum kuch samay ke liye apni posting rokna chahte ho (jo bhejoge "
+    "wo kisi channel mein nahi jayega, jab tak tum resume na karo)\n"
+    "• <code>/resume</code> — posting wapas chalu karo\n\n"
+
+    "📌 <b>Yaad rakho:</b> Sab kuch sirf <u>private chat (bot ke DM)</u> mein kaam karta hai, group/channel "
+    "mein nahi. Aur ye sab commands <b>sirf premium users aur owner</b> ke liye hain."
 )
 
 
