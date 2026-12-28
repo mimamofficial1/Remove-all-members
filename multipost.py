@@ -163,29 +163,77 @@ async def _with_flood(call, *args, **kw):
     return await call(*args, **kw)
 
 
-async def _copy_one(msg, chat_id):
-    """Copy one message. Returns the list of new message ids."""
+async def _send_with_effect(msg, chat_id, effect_id, reply_to):
+    """msg.copy() can't carry a premium message-effect (the floating animation, e.g. 🎉🔥❤️),
+    so when one is present we rebuild the post with the matching send_* call instead, which does
+    accept message_effect_id. Falls back to a plain copy for content types with no effect-aware
+    send method (there are very few, e.g. video notes)."""
+    c, kw = msg._client, dict(message_effect_id=effect_id, reply_to_message_id=reply_to)
+    if msg.text:
+        return await c.send_message(chat_id, msg.text.html, parse_mode=enums.ParseMode.HTML, **kw)
+    if msg.sticker:
+        return await c.send_sticker(chat_id, msg.sticker.file_id, **kw)
+    if msg.photo:
+        return await c.send_photo(chat_id, msg.photo.file_id, caption=msg.caption.html if msg.caption else None,
+                                  parse_mode=enums.ParseMode.HTML, has_spoiler=msg.has_media_spoiler, **kw)
+    if msg.video:
+        return await c.send_video(chat_id, msg.video.file_id, caption=msg.caption.html if msg.caption else None,
+                                  parse_mode=enums.ParseMode.HTML, has_spoiler=msg.has_media_spoiler, **kw)
+    if msg.animation:
+        return await c.send_animation(chat_id, msg.animation.file_id,
+                                      caption=msg.caption.html if msg.caption else None,
+                                      parse_mode=enums.ParseMode.HTML, **kw)
+    if msg.document:
+        return await c.send_document(chat_id, msg.document.file_id,
+                                     caption=msg.caption.html if msg.caption else None,
+                                     parse_mode=enums.ParseMode.HTML, **kw)
+    if msg.voice:
+        return await c.send_voice(chat_id, msg.voice.file_id, caption=msg.caption.html if msg.caption else None,
+                                  parse_mode=enums.ParseMode.HTML, **kw)
+    if msg.audio:
+        return await c.send_audio(chat_id, msg.audio.file_id, caption=msg.caption.html if msg.caption else None,
+                                  parse_mode=enums.ParseMode.HTML, **kw)
+    if msg.poll:
+        return await c.send_poll(chat_id, msg.poll.question, [o.text for o in msg.poll.options], **kw)
+    if msg.dice:
+        return await c.send_dice(chat_id, emoji=msg.dice.emoji, **kw)
+    # no effect-aware method for this type (e.g. video note) — effect is lost, but reply still works
+    return await msg.copy(chat_id, reply_to_message_id=reply_to)
+
+
+async def _copy_one(msg, chat_id, reply_to=None):
+    """Copy one message. Returns the list of new message ids. reply_to, if given, is the id of
+    this same user's corresponding post already sitting in chat_id, so the quote/reply is
+    rebuilt there too instead of landing as a disconnected standalone post."""
+    effect = getattr(msg, "effect_id", None)
     try:
-        sent = await _with_flood(msg.copy, chat_id)
+        if effect:
+            sent = await _with_flood(_send_with_effect, msg, chat_id, effect, reply_to)
+        else:
+            sent = await _with_flood(msg.copy, chat_id, reply_to_message_id=reply_to)
     except UnicodeDecodeError:
         # broken formatting inside the message (entity cuts an emoji): send it again without formatting
         if msg.text:
-            sent = await _with_flood(msg._client.send_message, chat_id, str(msg.text), parse_mode=PLAIN)
+            sent = await _with_flood(msg._client.send_message, chat_id, str(msg.text), parse_mode=PLAIN,
+                                     reply_to_message_id=reply_to)
         else:
-            sent = await _with_flood(msg.copy, chat_id, caption=html.escape(str(msg.caption or "")))
+            sent = await _with_flood(msg.copy, chat_id, caption=html.escape(str(msg.caption or "")),
+                                     reply_to_message_id=reply_to)
     return [sent.id]
 
 
-async def _copy_album(msgs, chat_id):
+async def _copy_album(msgs, chat_id, reply_to=None):
     """Copy an album as an album. Falls back to one by one if Telegram/the text refuses."""
     first = msgs[0]
+    effect = getattr(first, "effect_id", None)
     try:
-        sent = await _with_flood(first._client.copy_media_group, chat_id, first.chat.id, first.id)
+        sent = await _with_flood(first._client.copy_media_group, chat_id, first.chat.id, first.id,
+                                 reply_to_message_id=reply_to, message_effect_id=effect)
         return [m.id for m in sent]
     except UnicodeDecodeError:
         ids = []
-        for m in msgs:
-            ids += await _copy_one(m, chat_id)
+        for i, m in enumerate(msgs):
+            ids += await _copy_one(m, chat_id, reply_to=reply_to if i == 0 else None)
         return ids
 
 
@@ -198,11 +246,20 @@ async def _process(client, item):
     channels = await _run(_list_channels, user_id)
     if not channels:
         return await first.reply("❌ Koi channel nahi hai. Pehle /addchannel <id> se channel jodo.", quote=True)
+    # agar ye message kisi pehle multiposted message ka reply hai, to har channel mein bhi
+    # usi channel wali copy ko reply karenge (taaki wahan bhi reply/quote structure bana rahe)
+    reply_src_id = getattr(first, "reply_to_message_id", None)
+    prev_post = await _run(_find_post, user_id, first.chat.id, reply_src_id) if reply_src_id else None
     note = await first.reply(f"⏳ {len(channels)} channels mein post ho rahi hai...", quote=True)
     copies, failed = {}, []
     for ch in channels:
+        dest_reply = None
+        if prev_post:
+            prev_ids = prev_post["copies"].get(str(ch["chat_id"]))
+            dest_reply = prev_ids[0] if prev_ids else None
         try:
-            ids = await (_copy_album(msgs, ch["chat_id"]) if kind == "album" else _copy_one(first, ch["chat_id"]))
+            ids = await (_copy_album(msgs, ch["chat_id"], reply_to=dest_reply) if kind == "album"
+                        else _copy_one(first, ch["chat_id"], reply_to=dest_reply))
             copies[str(ch["chat_id"])] = ids
         except Exception as e:
             log.warning(f"post to {ch['chat_id']} failed for user {user_id}: {e}")
