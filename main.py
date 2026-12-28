@@ -224,7 +224,7 @@ async def log_event(client, text):
     except Exception:
         pass
 
-multipost.setup(app, OWNER_ID, get_db, is_premium_user, log_event)
+multipost.setup(app, OWNER_ID, get_db, is_premium_user, log_event, API_ID, API_HASH)
 
 # =========================
 # 🔥 CORE REMOVE ALL MEMBERS
