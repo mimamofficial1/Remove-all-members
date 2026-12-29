@@ -4,30 +4,30 @@ multipost.py  -  post once, it goes to ALL of YOUR channels; reply /delete and i
 Put this file next to main.py (same folder). main.py calls
     multipost.setup(app, OWNER_ID, get_db, is_premium_user, log_event, API_ID, API_HASH)
 
-Har user (owner + har premium user) ka apna ALAG channel list, apna ALAG pause state, aur apni ALAG
-posts list hoti hai — ek user ke channels/posts dusre user ko nahi dikhte aur na hi unse clash karte hain.
-Use kar sakta hai: OWNER_ID, ya koi bhi user jiske liye is_premium_user(user_id) True ho.
-Sirf private chat mein (bot ko DM karke).
+Each user (the owner + every premium user) has their own SEPARATE channel list, pause state, and
+post list — one user's channels/posts never show up for another user or clash with theirs.
+Usable by: OWNER_ID, or anyone for whom is_premium_user(user_id) is True.
+Only works in private chat (DM with the bot).
 
 How it works
-  1. /addchannel <channel id or @username>   apni list mein channel jodo (bot/apna account us channel mein admin ho)
-  2. Bot ko posts bhejo: text, photo, video, file, poll ... ya album. Har post sirf TUMHARE channels mein copy hoti hai
-     (koi "Forwarded from" nahi). Bot "posted in N channels" bolta hai.
-  3. Post hatani ho to us post ko reply karke  /delete  bhejo (sirf tumhare channels se hategi)
+  1. /addchannel <channel id or @username>   add a channel to your list (the bot/your account must be admin there)
+  2. Send the bot posts: text, photo, video, file, poll ... or an album. Each post is copied only into YOUR channels
+     (no "Forwarded from" tag). The bot replies "posted in N channels".
+  3. To remove a post, reply to it with /delete (removes it only from your channels)
 
-  Optional — /setsession <session string>: isse tumhara apna Telegram (premium) account jud jata hai,
-  aur posting bot ki jagah TUMHARE account se hoti hai — isliye premium (custom) emoji channels mein
-  bhi sahi dikhte hain (Telegram bots ko channels mein premium emoji bhejne nahi deta, normal
-  accounts ko deta hai). ⚠️ Session string tumhare account ka poora access deta hai — bohot sensitive
-  cheez hai, kabhi kisi aur ko mat do. Session jodne ke baad us account ko bhi har channel mein admin
-  banana padega (post + delete right).
+  Optional — /setsession <session string>: links your own Telegram (premium) account, so posting
+  happens from YOUR account instead of the bot — that way premium (custom) emoji show up correctly
+  in channels too (Telegram doesn't let bots send premium emoji in channels, but normal accounts
+  can). ⚠️ A session string gives full access to your account — very sensitive, never give it to
+  anyone else. Once linked, that account also needs to be made admin in every channel (post +
+  delete right).
 
-Commands (owner ya premium, private chat)
+Commands (owner or premium, private chat)
   /addchannel <id|@username>   /delchannel <id>   /channels
-  /setsession <string>   /delsession   apna premium account jodo/hatao
-  /pause   /resume             apni posting band / chalu
-  /delete                      reply karke apni post delete karo
-  /mhelp                       ye help
+  /setsession <string>   /delsession   link/unlink your own premium account
+  /pause   /resume             pause/resume your posting
+  /delete                      reply to delete your post
+  /mhelp                       this help
 """
 import asyncio
 import html
@@ -54,51 +54,53 @@ GAP = 0.3              # pause between channels (Telegram flood limits)
 PLAIN = enums.ParseMode.DISABLED if hasattr(enums.ParseMode, "DISABLED") else None
 
 HELP = (
-    "<b>📨 Multi-Post — ek post, saare channels mein</b>\n\n"
-    "Ye feature tumhe apne <b>saare channels ek saath manage</b> karne deta hai. Jo bhi tum bot ko "
-    "DM mein bhejoge, wo turant <b>tumhare jode hue har channel</b> mein copy ho jayega — alag-alag "
-    "jaake post karne ki zaroorat nahi. Ye sirf <b>tumhara apna</b> set up hai: tumhare channels, "
-    "tumhari posts, tumhara pause/resume — kisi aur premium user ke channels se koi lena-dena nahi.\n\n"
+    "<b>📨 Multi-Post — one post, all your channels</b>\n\n"
+    "This feature lets you <b>manage all your channels at once</b>. Whatever you send the bot "
+    "in DM gets instantly copied to <b>every channel you've added</b> — no need to post to each "
+    "one separately. This is entirely <b>your own</b> setup: your channels, your posts, your "
+    "pause/resume — completely separate from any other premium user's channels.\n\n"
 
-    "<b>1️⃣ Pehle apne channels jodo</b>\n"
-    "• <code>/addchannel</code> (bina kuch likhe) — ek button milega, dabao, apna channel chuno — "
-    "bot <b>khud admin ban jayega aur list mein add ho jayega</b>, kuch type karne ki zaroorat nahi\n"
-    "• ya manually: <code>/addchannel &lt;id ya @username&gt;</code>\n"
-    "   ↳ Channel ka ID ya public username do. <b>Zaroori:</b> us channel mein bot ko pehle khud "
-    "<u>admin</u> banao, aur usko kam se kam ye 2 rights do:\n"
-    "      – <i>Post messages</i> (taaki bot post kar sake)\n"
-    "      – <i>Delete messages</i> (taaki baad mein /delete chal sake)\n"
-    "   ↳ Bot check karega ki wo admin hai ya nahi, aur agar koi right missing hui to warning dega.\n"
-    "• <code>/channels</code> — tumhare saare jode hue channels ki list (naam + ID ke saath) dekho\n"
-    "• <code>/delchannel &lt;id&gt;</code> — kisi channel ko apni list se hatao (channel se bot ko remove karne ki zaroorat nahi, bas yahan se unlink ho jayega)\n\n"
+    "<b>1️⃣ First, add your channels</b>\n"
+    "• <code>/addchannel</code> (with nothing after it) — you'll get a button, tap it, pick your "
+    "channel — the bot will <b>become admin and add itself to your list automatically</b>, "
+    "nothing to type\n"
+    "• or manually: <code>/addchannel &lt;id or @username&gt;</code>\n"
+    "   ↳ Give the channel's ID or public username. <b>Required:</b> make the bot an "
+    "<u>admin</u> in that channel first, with at least these 2 rights:\n"
+    "      – <i>Post messages</i> (so the bot can post)\n"
+    "      – <i>Delete messages</i> (so /delete works later)\n"
+    "   ↳ The bot will check whether it's admin, and will warn you if any right is missing.\n"
+    "• <code>/channels</code> — view the full list of channels you've added (with name + ID)\n"
+    "• <code>/delchannel &lt;id&gt;</code> — remove a channel from your list (no need to remove the bot from the channel itself, it just gets unlinked here)\n\n"
 
-    "<b>2️⃣ Ab post bhejo</b>\n"
-    "Bot ko normal message ki tarah bhejo — <b>text, photo, video, document/file, voice, poll, "
-    "ya pura album</b> (multiple photos/videos ek saath) — sab chalega. Bot usey copy karke "
-    "<b>tumhare har channel mein ek saath</b> daal dega, bina \"Forwarded from\" tag ke (bilkul original post jaisa lagega). "
-    "Kaam poora hone par bot batayega: <i>\"✅ X/Y channels mein post ho gayi\"</i>.\n\n"
+    "<b>2️⃣ Now send a post</b>\n"
+    "Send the bot a normal message — <b>text, photo, video, document/file, voice, poll, "
+    "or a whole album</b> (multiple photos/videos together) — all of it works. The bot copies it "
+    "into <b>every one of your channels at once</b>, with no \"Forwarded from\" tag (it looks just "
+    "like the original post). When it's done, the bot will tell you: <i>\"✅ Posted in X/Y channels\"</i>.\n\n"
 
-    "<b>3️⃣ Post delete karni ho?</b>\n"
-    "Jis post ko hatana hai, <b>usi ko reply karke</b> <code>/delete</code> bhejo. Bot wahi copy "
-    "<b>sirf tumhare channels</b> se dhoondh kar delete karega — kisi aur ki post ya message ko "
-    "haath nahi lagayega. (Is wajah se zaroori hai ki channel mein bot ke paas delete right ho.)\n\n"
+    "<b>3️⃣ Need to delete a post?</b>\n"
+    "<b>Reply to that post</b> with <code>/delete</code>. The bot will find that exact copy "
+    "<b>in your channels only</b> and delete it — it won't touch anyone else's post or message. "
+    "(This is why the bot needs delete rights in the channel.)\n\n"
 
-    "<b>4️⃣ Posting ko control karo</b>\n"
-    "• <code>/pause</code> — agar tum kuch samay ke liye apni posting rokna chahte ho (jo bhejoge "
-    "wo kisi channel mein nahi jayega, jab tak tum resume na karo)\n"
-    "• <code>/resume</code> — posting wapas chalu karo\n\n"
+    "<b>4️⃣ Control your posting</b>\n"
+    "• <code>/pause</code> — if you want to pause your posting for a while (whatever you send "
+    "won't go to any channel until you resume)\n"
+    "• <code>/resume</code> — turn posting back on\n\n"
 
-    "📌 <b>Yaad rakho:</b> Sab kuch sirf <u>private chat (bot ke DM)</u> mein kaam karta hai, group/channel "
-    "mein nahi. Aur ye sab commands <b>sirf premium users aur owner</b> ke liye hain.\n\n"
+    "📌 <b>Remember:</b> all of this only works in <u>private chat (the bot's DM)</u>, not in a "
+    "group/channel. And all these commands are <b>only for premium users and the owner</b>.\n\n"
 
-    "<b>5️⃣ (Optional) Apne premium account se post karo</b>\n"
-    "• <code>/setsession &lt;session string&gt;</code> — tumhara apna Telegram account jod do, taaki "
-    "posting <b>bot ki jagah tumhare account se</b> ho. Isse <b>premium (custom) emoji channels mein "
-    "bhi sahi dikhte hain</b> — Telegram ye bots ko channels mein nahi deta, normal accounts ko deta hai.\n"
-    "• <code>/delsession</code> — wapas bot account se posting shuru karo\n"
-    "⚠️ Session string tumhare account ka <b>poora access</b> deta hai (login jaisa) — bohot sensitive "
-    "cheez hai, <u>kisi aur ko kabhi mat do</u>. Session jodne ke baad us account ko bhi <b>har channel "
-    "mein admin</b> banana hoga (post + delete right)."
+    "<b>5️⃣ (Optional) Post from your own premium account</b>\n"
+    "• <code>/setsession &lt;session string&gt;</code> — link your own Telegram account, so "
+    "posting happens <b>from your account instead of the bot</b>. This means <b>premium (custom) "
+    "emoji show up correctly in channels</b> too — Telegram doesn't allow this for bots in "
+    "channels, but it does for normal accounts.\n"
+    "• <code>/delsession</code> — switch back to posting from the bot account\n"
+    "⚠️ A session string gives <b>full access</b> to your account (like a login) — it's very "
+    "sensitive, <u>never give it to anyone else</u>. Once linked, that account will also need to "
+    "be made <b>admin in every channel</b> (post + delete right)."
 )
 
 
@@ -325,7 +327,7 @@ async def _relay_one(acting, msg, chat_id, reply_to, via_bot, cache):
 
     kind = next((k for k in _MEDIA_KINDS if getattr(msg, k, None)), None)
     if kind is None:
-        raise ValueError(f"is tarah ka content apne account se post nahi ho sakta: {msg}")
+        raise ValueError(f"this content type can't be posted from your own account: {msg}")
     sender = getattr(acting, f"send_{kind}")
     extra = {"has_spoiler": msg.has_media_spoiler} if kind in ("photo", "video") else {}
 
@@ -385,10 +387,10 @@ async def _process(client, item):
     msgs = payload if kind == "album" else [payload]
     first = msgs[0]
     if await _run(_get_paused, user_id):
-        return await first.reply("⏸ Tumhari posting band hai (/pause). /resume bhejo.", quote=True)
+        return await first.reply("⏸ Your posting is paused (/pause). Send /resume.", quote=True)
     channels = await _run(_list_channels, user_id)
     if not channels:
-        return await first.reply("❌ Koi channel nahi hai. Pehle /addchannel <id> se channel jodo.", quote=True)
+        return await first.reply("❌ You have no channels. Add one first with /addchannel <id>.", quote=True)
     acting = await _get_user_client(user_id)
     via_bot = acting is None
     if via_bot:
@@ -397,8 +399,8 @@ async def _process(client, item):
     # usi channel wali copy ko reply karenge (taaki wahan bhi reply/quote structure bana rahe)
     reply_src_id = getattr(first, "reply_to_message_id", None)
     prev_post = await _run(_find_post, user_id, first.chat.id, reply_src_id) if reply_src_id else None
-    note = await first.reply(f"⏳ {len(channels)} channels mein post ho rahi hai" +
-                             ("" if via_bot else " (tumhare apne account se)") + "...", quote=True)
+    note = await first.reply(f"⏳ Posting to {len(channels)} channels" +
+                             ("" if via_bot else " (from your own account)") + "...", quote=True)
     copies, failed = {}, []
     cache = {}   # pehle channel ke upload ka file_id yahan yaad rehta hai, baaki channels fast ho jate hain
     for ch in channels:
@@ -414,17 +416,17 @@ async def _process(client, item):
             log.warning(f"post to {ch['chat_id']} failed for user {user_id}: {e}")
             failed.append((ch, e))
         await asyncio.sleep(GAP)
-    text = f"✅ {len(copies)}/{len(channels)} channels mein post ho gayi."
+    text = f"✅ Posted in {len(copies)}/{len(channels)} channels."
     if copies:
         post_id = uuid.uuid4().hex
         await _run(_save_post, post_id, user_id, first.chat.id, [m.id for m in msgs], note.id, copies)
-        text += "\n🗑 Delete karne ke liye is post ko reply karke /delete bhejo."
+        text += "\n🗑 To delete this post, reply to it with /delete."
     for ch, e in failed:
         text += f"\n❌ {ch.get('title') or ch['chat_id']}: {type(e).__name__}"
     await note.edit(text, parse_mode=PLAIN)
     await _log(client, first.from_user,
-               f"📨 **Multipost post bheja** — {len(copies)}/{len(channels)} channels mein" +
-               (f" ({len(failed)} fail)" if failed else ""))
+               f"📨 **Multipost sent** — {len(copies)}/{len(channels)} channels" +
+               (f" ({len(failed)} failed)" if failed else ""))
 
 
 async def _worker_loop(client):
@@ -477,46 +479,46 @@ async def add_channel(client, message):
     if len(message.command) < 2:
         session = await _run(_get_session, user_id)
         if session:
-            # apne account se post ho raha hai — deep-link button sirf BOT ko admin banata hai,
-            # apne account ke liye aisa koi shortcut Telegram nahi deta, isliye manual hi rahega
+            # posting via own account — the deep-link button only makes the BOT admin,
+            # Telegram has no such shortcut for a personal account, so this stays manual
             return await message.reply(
-                "Tumne apna account jodа hai (/setsession), isliye <b>tumhare apne account</b> ko "
-                "channel mein manually admin banao (post + delete right), phir:\n"
-                "<code>/addchannel &lt;channel id ya @username&gt;</code>", parse_mode=enums.ParseMode.HTML)
+                "You've linked your own account (/setsession), so make <b>your own account</b> "
+                "an admin of the channel manually (post + delete right), then:\n"
+                "<code>/addchannel &lt;channel id or @username&gt;</code>", parse_mode=enums.ParseMode.HTML)
         kb = InlineKeyboardMarkup([[InlineKeyboardButton(
-            "➕ Channel Add Karo",
+            "➕ Add Channel",
             url=f"https://t.me/{client.me.username}?startchannel&admin=post_messages+delete_messages")]])
         return await message.reply(
-            "Niche button dabao, apna channel chuno — bot <b>khud admin ban jayega aur list mein "
-            "add ho jayega</b>, kuch type karne ki zaroorat nahi.\n\n"
-            "(Manually bhi kar sakte ho: <code>/addchannel &lt;id ya @username&gt;</code>)",
+            "Tap the button below, pick your channel — the bot will <b>become admin and add "
+            "itself to your list automatically</b>, nothing to type.\n\n"
+            "(You can also do it manually: <code>/addchannel &lt;id or @username&gt;</code>)",
             parse_mode=enums.ParseMode.HTML, reply_markup=kb)
     ref = message.command[1]
     acting = await _get_user_client(user_id)
     via_bot = acting is None
-    who = "Bot" if via_bot else "Tumhara account"
+    who = "The bot" if via_bot else "Your account"
     if via_bot:
         acting = client
     try:
         chat = await acting.get_chat(int(ref) if re.fullmatch(r"-?\d+", ref) else ref)
     except Exception as e:
-        return await message.reply(f"❌ Channel nahi mila ({type(e).__name__}). {who} ko pehle channel mein admin banao.")
+        return await message.reply(f"❌ Channel not found ({type(e).__name__}). Make {who.lower()} an admin of the channel first.")
     warn = ""
     try:
         me = await acting.get_chat_member(chat.id, "me")
         if me.status not in (enums.ChatMemberStatus.ADMINISTRATOR, enums.ChatMemberStatus.OWNER):
-            return await message.reply(f"❌ {who} {chat.title} mein admin nahi hai. Pehle admin banao (post + delete right).")
+            return await message.reply(f"❌ {who} is not an admin of {chat.title}. Make it admin first (post + delete right).")
         priv = getattr(me, "privileges", None)
         if priv is not None:
             if getattr(priv, "can_post_messages", True) is False:
-                warn += f"\n⚠️ {who} ko 'Post messages' ka right nahi hai."
+                warn += f"\n⚠️ {who} doesn't have the 'Post messages' right."
             if getattr(priv, "can_delete_messages", True) is False:
-                warn += f"\n⚠️ {who} ko 'Delete messages' ka right nahi hai (/delete nahi chalega)."
+                warn += f"\n⚠️ {who} doesn't have the 'Delete messages' right (/delete won't work)."
     except Exception as e:
-        return await message.reply(f"❌ {who} ka status nahi mila ({type(e).__name__}). {who} admin hai?")
+        return await message.reply(f"❌ Couldn't get {who.lower()}'s status ({type(e).__name__}). Is {who.lower()} an admin?")
     await _run(_add_channel, user_id, chat.id, chat.title)
     total = len(await _run(_list_channels, user_id))
-    await message.reply(f"✅ {chat.title} jud gaya (<code>{chat.id}</code>). Tumhare kul channels: {total}{warn}",
+    await message.reply(f"✅ {chat.title} added (<code>{chat.id}</code>). Your total channels: {total}{warn}",
                         parse_mode=enums.ParseMode.HTML)
     await _log(client, message.from_user,
                f"➕ **Multipost /addchannel**: {chat.title} (`{chat.id}`)")
@@ -527,26 +529,26 @@ async def del_channel(client, message):
     if len(message.command) < 2 or not re.fullmatch(r"-?\d+", message.command[1]):
         return await message.reply("Use: /delchannel <channel id>   (list: /channels)")
     ok = await _run(_del_channel, user_id, int(message.command[1]))
-    await message.reply("✅ Hata diya." if ok else "❌ Ye ID tumhari list mein nahi hai.")
+    await message.reply("✅ Removed." if ok else "❌ This ID isn't in your list.")
     if ok:
         await _log(client, message.from_user, f"➖ **Multipost /delchannel**: `{message.command[1]}`")
 
 
-_TG_MSG_LIMIT = 3800   # Telegram ki 4096 ki hard limit se neeche, HTML tags ke liye margin rakhte hue
+_TG_MSG_LIMIT = 3800   # below Telegram's 4096 hard limit, leaving margin for HTML tags
 
 async def list_channels(client, message):
     user_id = message.from_user.id
     channels = await _run(_list_channels, user_id)
     if not channels:
-        return await message.reply("Tumhara koi channel nahi hai. /addchannel <id> se jodo.")
+        return await message.reply("You have no channels. Add one with /addchannel <id>.")
     lines = [f"{i}. {html.escape(str(c.get('title') or ''))} — <code>{c['chat_id']}</code>"
              for i, c in enumerate(channels, 1)]
     paused = await _run(_get_paused, user_id)
-    footer = "\n\n⏸ Tumhari posting abhi PAUSE hai." if paused else ""
+    footer = "\n\n⏸ Your posting is currently PAUSED." if paused else ""
 
-    # Bahut saare channels hon to ek hi message mein Telegram ki 4096-char limit cross ho jaati thi
-    # (MESSAGE_TOO_LONG crash) — isliye zaroorat pade to kayi chhote messages mein baant ke bhejte hain.
-    header = "<b>📢 Tumhare Channels</b>\n"
+    # With a lot of channels, one single message used to cross Telegram's 4096-char limit
+    # (a MESSAGE_TOO_LONG crash) — so we split into several smaller messages when needed.
+    header = "<b>📢 Your Channels</b>\n"
     chunks, cur = [], header
     for line in lines:
         if len(cur) + len(line) + 1 > _TG_MSG_LIMIT:
@@ -562,25 +564,25 @@ async def list_channels(client, message):
 async def pause(client, message):
     user_id = message.from_user.id
     await _run(_set_paused, user_id, True)
-    await message.reply("⏸ Tumhari posting band. Ab jo bhejoge wo tumhare channels mein nahi jayega. /resume se chalu karo.")
+    await message.reply("⏸ Your posting is paused. Whatever you send won't go to your channels. Use /resume to turn it back on.")
 
 
 async def resume(client, message):
     user_id = message.from_user.id
     await _run(_set_paused, user_id, False)
-    await message.reply("▶️ Tumhari posting chalu. Ab jo bhejoge wo tumhare saare channels mein jayega.")
+    await message.reply("▶️ Your posting is on. Whatever you send will go to all your channels.")
 
 
 async def delete_post(client, message):
     user_id = message.from_user.id
     target = message.reply_to_message
     if not target:
-        return await message.reply("Jis post ko hatana hai use <b>reply karke</b> /delete bhejo.",
+        return await message.reply("To delete a post, <b>reply to it</b> with /delete.",
                                    parse_mode=enums.ParseMode.HTML)
     post = await _run(_find_post, user_id, message.chat.id, target.id)
     if not post:
-        return await message.reply("❌ Ye post tumhari list mein nahi hai (ya pehle hi delete ho chuki).")
-    acting = await _get_user_client(user_id) or client   # jisne post kiya thi, wahi delete kar sakta hai
+        return await message.reply("❌ This post isn't in your list (or was already deleted).")
+    acting = await _get_user_client(user_id) or client   # the account that posted it can delete it
     done, failed = 0, []
     for chat_id, ids in post["copies"].items():
         try:
@@ -591,9 +593,9 @@ async def delete_post(client, message):
         await asyncio.sleep(GAP)
     if not failed:
         await _run(_drop_post, post)           # forget it only when everything is gone
-    text = f"🗑 {done}/{len(post['copies'])} channels se delete ho gayi."
+    text = f"🗑 Deleted from {done}/{len(post['copies'])} channels."
     for chat_id, err in failed:
-        text += f"\n❌ {chat_id}: {err} (dobara /delete bhej sakte ho)"
+        text += f"\n❌ {chat_id}: {err} (you can send /delete again)"
     await message.reply(text, quote=True)
     try:
         await client.edit_message_text(post["chat"], post["confirm"], "🗑 " + text)
@@ -611,14 +613,14 @@ async def set_session(client, message):
     if len(message.command) < 2:
         return await message.reply(
             "Use: <code>/setsession &lt;session string&gt;</code>\n\n"
-            "⚠️ <b>Session string tumhare Telegram account ka poora access deta hai</b> — login jaisa. "
-            "Isse kabhi kisi aur ko mat do, sirf is bot ko bhejo. Ye isliye chahiye taaki posting "
-            "<b>tumhare khud ke premium account se</b> ho (bot account se nahi) — tabhi premium "
-            "(custom) emoji channels mein bhi sahi dikhenge.",
+            "⚠️ <b>A session string gives full access to your Telegram account</b> — like a login. "
+            "Never give it to anyone else, only send it to this bot. This is needed so posting "
+            "happens <b>from your own premium account</b> (not the bot account) — that's the only "
+            "way premium (custom) emoji show up correctly in channels.",
             parse_mode=enums.ParseMode.HTML)
     session = message.command[1].strip()
     try:
-        await message.delete()  # account ka access-token chat history mein pade rehna risky hai
+        await message.delete()  # leaving the account's access token in the chat history is risky
     except Exception:
         pass
     old = _user_clients.pop(user_id, None)
@@ -633,15 +635,15 @@ async def set_session(client, message):
         await test.start()
         me = await test.get_me()
     except Exception as e:
-        return await message.reply(f"❌ Ye session string valid nahi hai ({type(e).__name__}). Dobara generate karke bhejo.")
+        return await message.reply(f"❌ That session string isn't valid ({type(e).__name__}). Generate a new one and send it again.")
     await _run(_set_session, user_id, session, me.first_name)
     _user_clients[user_id] = test
     await message.reply(
-        f"✅ Session jud gaya — ab posting <b>{html.escape(me.first_name)}</b> ke account se hogi.\n"
-        f"⚠️ Ab is account ko bhi har channel mein admin banana hoga (post + delete right), warna "
-        f"<code>/addchannel</code> fail hoga.",
+        f"✅ Session linked — posting will now happen from <b>{html.escape(me.first_name)}</b>'s account.\n"
+        f"⚠️ You'll also need to make this account admin in every channel (post + delete right), "
+        f"otherwise <code>/addchannel</code> will fail.",
         parse_mode=enums.ParseMode.HTML)
-    await _log(client, message.from_user, f"🔑 **Multipost /setsession** jodi gayi — account: {me.first_name}")
+    await _log(client, message.from_user, f"🔑 **Multipost /setsession** linked — account: {me.first_name}")
 
 
 async def del_session(client, message):
@@ -653,10 +655,10 @@ async def del_session(client, message):
         except Exception:
             pass
     ok = await _run(_del_session, user_id)
-    await message.reply("✅ Session hata diya — ab posting wapas bot account se hogi."
-                        if ok else "⚠️ Tumhara koi session jod hi hi nahi hai.")
+    await message.reply("✅ Session removed — posting will go back to the bot account."
+                        if ok else "⚠️ You don't have a session linked.")
     if ok:
-        await _log(client, message.from_user, "🔑 **Multipost /delsession** — apna account hata diya")
+        await _log(client, message.from_user, "🔑 **Multipost /delsession** — own account unlinked")
 
 
 # ------------------------------------------------------------------ hook-up
@@ -701,8 +703,8 @@ def setup(app, owner_id, get_db, is_premium_user=None, log_event=None, api_id=No
         total = len(await _run(_list_channels, actor.id))
         try:
             await client.send_message(actor.id,
-                f"✅ <b>{html.escape(update.chat.title)}</b> admin bana diya gaya aur tumhari multipost "
-                f"list mein jud gaya! Tumhare kul channels: {total}", parse_mode=enums.ParseMode.HTML)
+                f"✅ <b>{html.escape(update.chat.title)}</b> was made admin and added to your multipost "
+                f"list! Your total channels: {total}", parse_mode=enums.ParseMode.HTML)
         except Exception:
             pass
         await _log(client, actor, f"➕ **Multipost auto-add** (admin button): {update.chat.title} (`{update.chat.id}`)")
