@@ -1,6 +1,6 @@
 <p align="center">
   <a href="" rel="noopener">
- <img width=200px height=200px src="https://i.imgur.com/FxL5qM0.jpg" alt="Bot logo"></a>
+ <img width=200px height=200px src="https://iili.io/LtvWQ6qy.jpg" alt="Bot logo"></a>
 </p>
 
 <h3 align="center">TG Remove all members</h3>
