@@ -167,9 +167,9 @@ app = Client("bot", api_id=API_ID, api_hash=API_HASH, bot_token=BOT_TOKEN)
 # =========================
 CONTACT_URL = "https://t.me/mimam_officialx"
 NO_PREMIUM = (
-    "❌ **Premium chahiye!**\n"
-    "Ye bot sirf **premium users** ke liye hai, aur aapko is chat ka **admin** bhi hona chahiye.\n"
-    f"💎 Premium lene ke liye contact karo: {CONTACT_URL}"
+    "❌ **Premium required!**\n"
+    "This bot is only for **premium users**, and you must also be an **admin** of this chat.\n"
+    f"💎 Contact to get premium: {CONTACT_URL}"
 )
 _admin_cache = {}          # chat_id -> (time, [admin user ids])
 ADMIN_CACHE_TTL = 60
@@ -298,7 +298,7 @@ async def do_remove_all(client: Client, chat_id: int, notify_msg=None):
 
     unban_failed = 0
     if UNBAN_USERS:
-        await _edit(notify_msg, f"✅ Removed {len(removed_ids)}. Unban check chal raha hai...")
+        await _edit(notify_msg, f"✅ Removed {len(removed_ids)}. Checking unbans...")
         for _ in range(4):                     # sweep: whoever is still banned gets unbanned again
             still = set(banned_ours)
             try:
@@ -356,9 +356,9 @@ def remove_report(title, res):
     if UNBAN_USERS:
         text += f"\n🔓 Unbanned: **{res['unbanned']}**"
     if res["left"]:
-        text += f"\n⚠️ Abhi bhi channel mein: **{res['left']}** (dobara `/remove_all` chala sakte ho)"
+        text += f"\n⚠️ Still in channel: **{res['left']}** (you can run `/remove_all` again)"
     if res["unban_failed"]:
-        text += f"\n⚠️ Unban nahi hue: **{res['unban_failed']}** (`/unban_all` se dobara try karo)"
+        text += f"\n⚠️ Failed to unban: **{res['unban_failed']}** (try `/unban_all` again)"
     return text
 
 async def delete_batch(client, chat_id, batch):
@@ -382,12 +382,12 @@ async def scheduled_remove_task(client: Client, chat_id: int, delay_seconds: flo
     # premium is checked again when the timer ends (requested_by 0 = made by the channel itself)
     if not await is_authorized(client, chat_id, requested_by or None):
         try:
-            await client.send_message(chat_id, "❌ Scheduled remove cancel: premium abhi active nahi hai.")
+            await client.send_message(chat_id, "❌ Scheduled remove cancelled: premium is no longer active.")
         except Exception:
             pass
         return
     try:
-        msg = await client.send_message(chat_id, "⏰ **Scheduled Remove Started!**\n🛡️ Admins safe hain.")
+        msg = await client.send_message(chat_id, "⏰ **Scheduled Remove Started!**\n🛡️ Admins are safe.")
         res = await do_remove_all(client, chat_id, notify_msg=msg)
         await msg.edit(remove_report("✅ **Scheduled Clean Complete!**", res))
         await log_event(client,
@@ -412,31 +412,31 @@ def restore_schedules(client: Client, loop: asyncio.AbstractEventLoop):
 # 📌 START COMMAND
 # =========================
 COMMANDS_TEXT = (
-    "**📋 Saari Commands**\n\n"
+    "**📋 All Commands**\n\n"
     "**👑 Owner Commands (PM):**\n"
-    "🔹 `/addpremium <user_id> [days]` — User ko premium do\n"
-    "🔹 `/delpremium <user_id>` — Premium hatao\n"
-    "🔹 `/premiumlist` — Premium users dekho\n\n"
-    "💎 Bot sirf **premium + chat admin** chala sakta hai.\n\n"
+    "🔹 `/addpremium <user_id> [days]` — Give a user premium\n"
+    "🔹 `/delpremium <user_id>` — Remove premium\n"
+    "🔹 `/premiumlist` — View premium users\n\n"
+    "💎 The bot only works for **premium users + chat admins**.\n\n"
     "**📢 Channel Commands:**\n"
-    "🔹 `/remove_all` — Sabhi members remove karo\n"
-    "🔹 `/unban_all` — Sabhi banned users unban karo\n"
-    "🔹 `/schedule_remove <minutes>` — X mins baad auto remove\n"
-    "🔹 `/cancel_remove` — Scheduled remove cancel karo\n"
-    "🔹 `/check_schedule` — Timer status dekho\n\n"
+    "🔹 `/remove_all` — Remove all members\n"
+    "🔹 `/unban_all` — Unban all banned users\n"
+    "🔹 `/schedule_remove <minutes>` — Auto remove after X minutes\n"
+    "🔹 `/cancel_remove` — Cancel a scheduled remove\n"
+    "🔹 `/check_schedule` — Check timer status\n\n"
     "**🗑️ Message Delete Commands:**\n"
-    "🔹 `/delall` — Channel ke SAARE messages delete karo\n"
-    "🔹 `/delfrom` — Reply karke bhejo, us se aage sab delete\n\n"
+    "🔹 `/delall` — Delete ALL messages in the channel\n"
+    "🔹 `/delfrom` — Reply to a message, deletes everything from there onward\n\n"
     "**📨 Multi-Post (Owner/Premium):**\n"
-    "🔹 `/mhelp` — Ek post saare channels mein + /delete\n\n"
+    "🔹 `/mhelp` — One post to all channels + /delete\n\n"
     "**⏱️ Auto-Delete:**\n"
-    "🔹 `/settime 10 s` → 10 sec baad delete\n"
-    "🔹 `/settime 5 m` → 5 min baad delete\n"
-    "🔹 `/settime 1 h` → 1 hour baad delete\n"
+    "🔹 `/settime 10 s` → delete after 10 sec\n"
+    "🔹 `/settime 5 m` → delete after 5 min\n"
+    "🔹 `/settime 1 h` → delete after 1 hour\n"
     "🔹 `/enable` — Auto-delete on\n"
     "🔹 `/disable` — Auto-delete off\n"
-    "🔹 `/gettime` — Current delay dekho\n"
-    "🔹 `/id` — Chat ID dekho"
+    "🔹 `/gettime` — View current delay\n"
+    "🔹 `/id` — View chat ID"
 )
 
 
@@ -446,12 +446,12 @@ async def start(client, message):
         photo=START_IMG_URL,
         caption=(
             "👋 **Hi! I'm the Ultimate Channel Cleaner Bot.**\n\n"
-            "Main channels ke members clean karta hoon, auto-delete karta hoon, aur ek post "
-            "se tumhare saare channels mein multipost kar deta hoon.\n\n"
-            "Niche button dabake saari commands dekho, ya seedha `/commands` bhejo."
+            "I clean up channel members, handle auto-delete, and can multipost one message "
+            "to all of your channels at once.\n\n"
+            "Tap the button below to see all commands, or just send `/commands`."
         ),
         reply_markup=Markup([
-            [Button("📋 Saari Commands", callback_data="show_commands")],
+            [Button("📋 All Commands", callback_data="show_commands")],
             [Button("👨‍💻 Developer", url="https://t.me/mimam_officialx"),
              Button("📢 Updates",   url="https://t.me/Mrn_Officialx")]
         ])
@@ -472,7 +472,7 @@ async def show_commands_cb(client, callback):
 # 🎮 OWNER COMMANDS
 # =========================
 def _fmt_expiry(exp):
-    return "hamesha ke liye" if not exp else exp.strftime("%d %b %Y %H:%M UTC")
+    return "forever" if not exp else exp.strftime("%d %b %Y %H:%M UTC")
 
 @app.on_message(filters.command("addpremium") & filters.user(OWNER_ID))
 async def add_premium_cmd(client, message):
@@ -484,15 +484,15 @@ async def add_premium_cmd(client, message):
     elif args and args[0].lstrip("-").isdigit():
         target, args = int(args[0]), args[1:]
     if not target:
-        return await message.reply("⚠️ Use: `/addpremium <user_id> [days]`\nJaise: `/addpremium 123456789 30`")
+        return await message.reply("⚠️ Use: `/addpremium <user_id> [days]`\nExample: `/addpremium 123456789 30`")
     days = None
     if args:
         if not args[0].isdigit() or int(args[0]) <= 0:
-            return await message.reply("❌ Din ek number hona chahiye. Jaise `30`.")
+            return await message.reply("❌ Days must be a number. e.g. `30`.")
         days = int(args[0])
     exp = await asyncio.to_thread(add_premium_db, target, days)
-    await message.reply(f"💎 **Premium add ho gaya!**\n👤 User: `{target}`\n⏳ Kab tak: **{_fmt_expiry(exp)}**")
-    await log_event(client, f"💎 **/addpremium** `{target}` by {_who(message.from_user)}\n⏳ Kab tak: **{_fmt_expiry(exp)}**")
+    await message.reply(f"💎 **Premium added!**\n👤 User: `{target}`\n⏳ Until: **{_fmt_expiry(exp)}**")
+    await log_event(client, f"💎 **/addpremium** `{target}` by {_who(message.from_user)}\n⏳ Until: **{_fmt_expiry(exp)}**")
 
 @app.on_message(filters.command("delpremium") & filters.user(OWNER_ID))
 async def del_premium_cmd(client, message):
@@ -502,7 +502,7 @@ async def del_premium_cmd(client, message):
     if not target:
         return await message.reply("⚠️ Use: `/delpremium <user_id>`")
     ok = await asyncio.to_thread(del_premium_db, target)
-    await message.reply(f"❌ **Premium hata diya.**\nUser `{target}`" if ok else "⚠️ Ye user premium list mein nahi hai.")
+    await message.reply(f"❌ **Premium removed.**\nUser `{target}`" if ok else "⚠️ This user is not in the premium list.")
     if ok:
         await log_event(client, f"❌ **/delpremium** `{target}` by {_who(message.from_user)}")
 
@@ -510,7 +510,7 @@ async def del_premium_cmd(client, message):
 async def premium_list_cmd(client, message):
     docs = await asyncio.to_thread(list_premium_db)
     if not docs:
-        return await message.reply("📂 Abhi koi premium user nahi hai.")
+        return await message.reply("📂 No premium users yet.")
     now = datetime.utcnow()
     lines = []
     for d in docs[:60]:
@@ -523,10 +523,10 @@ async def premium_list_cmd(client, message):
 async def my_premium_cmd(client, message):
     uid = message.from_user.id
     if uid == OWNER_ID:
-        return await message.reply("👑 Aap owner ho, aapko premium ki zaroorat nahi.")
+        return await message.reply("👑 You're the owner, you don't need premium.")
     doc = await asyncio.to_thread(get_premium_doc, uid)
     if doc and (not doc.get("expires") or doc["expires"] > datetime.utcnow()):
-        return await message.reply(f"💎 **Aap premium ho.**\n⏳ Kab tak: **{_fmt_expiry(doc.get('expires'))}**")
+        return await message.reply(f"💎 **You have premium.**\n⏳ Until: **{_fmt_expiry(doc.get('expires'))}**")
     await message.reply(NO_PREMIUM, disable_web_page_preview=True)
 
 # =========================
@@ -542,24 +542,24 @@ async def delall_cmd(client, message):
     user_id = message.from_user.id if message.from_user else 0
     await message.reply(
         "⚠️ **CONFIRMATION** ⚠️\n\n"
-        "Channel ke **SAARE messages** delete karne hain?\n"
-        "Yeh action **UNDO nahi ho sakta!**",
+        "Delete **ALL messages** in this channel?\n"
+        "This action **cannot be undone!**",
         reply_markup=Markup([
-            [Button("✅ Haan, Delete Karo", callback_data=f"delall_yes_{user_id}"),
-             Button("❌ Cancel",            callback_data=f"delall_no_{user_id}")]
+            [Button("✅ Yes, Delete All", callback_data=f"delall_yes_{user_id}"),
+             Button("❌ Cancel",          callback_data=f"delall_no_{user_id}")]
         ])
     )
 
 @app.on_callback_query(filters.regex(r"^delall_(yes|no)_"))
 async def delall_callback(client, callback: CallbackQuery):
     if not await is_authorized(client, callback.message.chat.id, callback.from_user.id):
-        return await callback.answer("❌ Sirf premium admin hi ye kar sakta hai!", show_alert=True)
+        return await callback.answer("❌ Only a premium admin can do this!", show_alert=True)
     parts     = callback.data.split("_")
     action    = parts[1]
     auth_user = int(parts[2])
 
     if auth_user != 0 and callback.from_user.id != auth_user:
-        return await callback.answer("Yeh tumhare liye nahi hai!", show_alert=True)
+        return await callback.answer("This isn't for you!", show_alert=True)
 
     if action == "no":
         return await callback.message.edit("❌ Cancelled.")
@@ -591,7 +591,7 @@ async def delall_callback(client, callback: CallbackQuery):
     await log_event(client,
         f"🗑 **/delall** by {_who(callback.from_user)}\n"
         f"📍 Chat: {callback.message.chat.title or chat_id} (`{chat_id}`)\n"
-        f"🗑 Deleted: **{count}** messages (sabhi members ke)")
+        f"🗑 Deleted: **{count}** messages (from all members)")
 
 # =========================
 # 🗑️ DELETE FROM MESSAGE — /delfrom
@@ -605,8 +605,8 @@ async def delfrom_cmd(client, message):
 
     if not message.reply_to_message:
         return await message.reply(
-            "ℹ️ **Usage:** Kisi message ko reply karke `/delfrom` bhejo.\n"
-            "Us message se lekar aage ke sab delete ho jayenge."
+            "ℹ️ **Usage:** Reply to a message with `/delfrom`.\n"
+            "Everything from that message onward will be deleted."
         )
 
     from_msg_id = message.reply_to_message.id
@@ -615,24 +615,24 @@ async def delfrom_cmd(client, message):
 
     await message.reply(
         f"⚠️ **CONFIRMATION** ⚠️\n\n"
-        f"Message ID `{from_msg_id}` se lekar aage ke **saare messages** delete karne hain?",
+        f"Delete **all messages** from message ID `{from_msg_id}` onward?",
         reply_markup=Markup([
-            [Button("✅ Haan, Delete Karo", callback_data=f"delfrom_yes_{user_id}_{from_msg_id}_{current_id}"),
-             Button("❌ Cancel",            callback_data=f"delfrom_no_{user_id}")]
+            [Button("✅ Yes, Delete All", callback_data=f"delfrom_yes_{user_id}_{from_msg_id}_{current_id}"),
+             Button("❌ Cancel",          callback_data=f"delfrom_no_{user_id}")]
         ])
     )
 
 @app.on_callback_query(filters.regex(r"^delfrom_(yes|no)_"))
 async def delfrom_callback(client, callback: CallbackQuery):
     if not await is_authorized(client, callback.message.chat.id, callback.from_user.id):
-        return await callback.answer("❌ Sirf premium admin hi ye kar sakta hai!", show_alert=True)
+        return await callback.answer("❌ Only a premium admin can do this!", show_alert=True)
     parts  = callback.data.split("_")
     action = parts[1]
 
     if action == "no":
         auth_user = int(parts[2])
         if auth_user != 0 and callback.from_user.id != auth_user:
-            return await callback.answer("Yeh tumhare liye nahi hai!", show_alert=True)
+            return await callback.answer("This isn't for you!", show_alert=True)
         return await callback.message.edit("❌ Cancelled.")
 
     auth_user   = int(parts[2])
@@ -640,7 +640,7 @@ async def delfrom_callback(client, callback: CallbackQuery):
     current_id  = int(parts[4])
 
     if auth_user != 0 and callback.from_user.id != auth_user:
-        return await callback.answer("Yeh tumhare liye nahi hai!", show_alert=True)
+        return await callback.answer("This isn't for you!", show_alert=True)
 
     chat_id = callback.message.chat.id
     msg     = await callback.message.edit(f"🗑️ **Deleting from message {from_msg_id}...**")
@@ -672,7 +672,7 @@ async def delfrom_callback(client, callback: CallbackQuery):
     await log_event(client,
         f"🗑 **/delfrom** by {_who(callback.from_user)}\n"
         f"📍 Chat: {callback.message.chat.title or chat_id} (`{chat_id}`)\n"
-        f"🗑 Deleted: **{count}** messages (sabhi members ke) from ID `{from_msg_id}`")
+        f"🗑 Deleted: **{count}** messages (from all members) from ID `{from_msg_id}`")
 
 # =========================
 # 🗑️ AUTO-DELETE COMMANDS
@@ -763,16 +763,16 @@ async def schedule_remove_cmd(client, message):
     if len(message.command) < 2:
         return await message.reply(
             "⚠️ **Usage:** `/schedule_remove <minutes>`\n\n"
-            "• `/schedule_remove 30` → 30 minutes baad\n"
-            "• `/schedule_remove 60` → 1 hour baad\n"
-            "• `/schedule_remove 1440` → 24 hours baad"
+            "• `/schedule_remove 30` → after 30 minutes\n"
+            "• `/schedule_remove 60` → after 1 hour\n"
+            "• `/schedule_remove 1440` → after 24 hours"
         )
     try:
         minutes = int(message.command[1])
         if minutes <= 0:
             raise ValueError
     except ValueError:
-        return await message.reply("❌ Valid number do. Example: `/schedule_remove 30`")
+        return await message.reply("❌ Give a valid number. Example: `/schedule_remove 30`")
 
     if chat_id in active_tasks:
         active_tasks[chat_id].cancel()
@@ -799,7 +799,7 @@ async def schedule_remove_cmd(client, message):
         f"⏰ **Auto Remove Scheduled!**\n\n"
         f"🕐 Execute in: **{ts}**\n"
         f"📅 At (UTC): `{run_at.strftime('%Y-%m-%d %H:%M:%S')}`\n"
-        f"🛡️ Admins safe rahenge.\n\nCancel: `/cancel_remove`"
+        f"🛡️ Admins will stay safe.\n\nCancel: `/cancel_remove`"
     )
     await log_event(client,
         f"⏰ **/schedule_remove {minutes}m** by {_who(message.from_user)}\n"
@@ -812,12 +812,12 @@ async def cancel_remove_cmd(client, message):
         return await deny(message)
     chat_id = message.chat.id
     if chat_id not in active_tasks and not get_schedule(chat_id):
-        return await message.reply("ℹ️ Koi scheduled remove nahi mila.")
+        return await message.reply("ℹ️ No scheduled remove found.")
     if chat_id in active_tasks:
         active_tasks[chat_id].cancel()
         active_tasks.pop(chat_id, None)
     del_schedule(chat_id)
-    await message.reply("✅ **Scheduled remove cancel ho gaya!**")
+    await message.reply("✅ **Scheduled remove cancelled!**")
     await log_event(client,
         f"🚫 **/cancel_remove** by {_who(message.from_user)}\n"
         f"📍 Chat: {message.chat.title or chat_id} (`{chat_id}`)")
@@ -826,11 +826,11 @@ async def cancel_remove_cmd(client, message):
 async def check_schedule_cmd(client, message):
     row = get_schedule(message.chat.id)
     if not row:
-        return await message.reply("ℹ️ Koi scheduled remove set nahi hai.")
+        return await message.reply("ℹ️ No scheduled remove is set.")
     run_at    = datetime.fromisoformat(row[0])
     remaining = run_at - datetime.utcnow()
     if remaining.total_seconds() <= 0:
-        return await message.reply("⏳ Scheduled remove execute ho raha hai ya complete ho gaya.")
+        return await message.reply("⏳ Scheduled remove is running or already complete.")
     total = int(remaining.total_seconds())
     h, r  = divmod(total, 3600)
     m, s  = divmod(r, 60)
@@ -853,13 +853,13 @@ async def remove_all_handler(client, message):
     try:
         bot = await client.get_chat_member(chat_id, "me")
         if not bot.privileges or not bot.privileges.can_restrict_members:
-            return await message.reply("🚨 Mujhe 'Ban Users' permission chahiye!")
+            return await message.reply("🚨 I need the 'Ban Users' permission!")
     except Exception:
-        return await message.reply("🚨 Main admin nahi hoon!")
+        return await message.reply("🚨 I'm not an admin!")
 
     user_id = message.from_user.id if message.from_user else 0
     await message.reply(
-        "⚠️ **CONFIRMATION** ⚠️\n\nSabhi members remove karne hain? Admins safe rahenge.",
+        "⚠️ **CONFIRMATION** ⚠️\n\nRemove all members? Admins will stay safe.",
         reply_markup=Markup([
             [Button("✅ Yes, Remove All", callback_data=f"ban_yes_{user_id}"),
              Button("❌ Cancel",          callback_data=f"ban_no_{user_id}")]
@@ -871,11 +871,11 @@ async def unban_all_handler(client, message):
     chat_id = message.chat.id
     if not await is_authorized(client, chat_id, sender_id(message)):
         return await deny(message)
-    msg = await message.reply("🔓 **Unban shuru...**\nIs chat ke SAARE banned users unban honge.")
+    msg = await message.reply("🔓 **Starting unban...**\nAll banned users in this chat will be unbanned.")
     ok, failed = await do_unban_all(client, chat_id, notify_msg=msg)
     text = f"✅ **Unban Complete!**\n🔓 Unbanned: **{ok}**"
     if failed:
-        text += f"\n⚠️ Unban nahi hue: **{len(failed)}**"
+        text += f"\n⚠️ Failed to unban: **{len(failed)}**"
     await _edit(msg, text)
     await log_event(client,
         f"🔓 **/unban_all** by {_who(message.from_user)}\n"
@@ -885,15 +885,15 @@ async def unban_all_handler(client, message):
 @app.on_callback_query(filters.regex(r"^ban_(yes|no)_"))
 async def ban_callback(client, callback: CallbackQuery):
     if not await is_authorized(client, callback.message.chat.id, callback.from_user.id):
-        return await callback.answer("❌ Sirf premium admin hi ye kar sakta hai!", show_alert=True)
+        return await callback.answer("❌ Only a premium admin can do this!", show_alert=True)
     parts     = callback.data.split("_")
     action    = parts[1]
     auth_user = int(parts[2])
     if auth_user != 0 and callback.from_user.id != auth_user:
-        return await callback.answer("Yeh tumhare liye nahi hai!", show_alert=True)
+        return await callback.answer("This isn't for you!", show_alert=True)
     if action == "no":
         return await callback.message.edit("❌ Cancelled.")
-    msg   = await callback.message.edit("🚀 **Processing...**\n🛡️ Admins safe hain.")
+    msg   = await callback.message.edit("🚀 **Processing...**\n🛡️ Admins are safe.")
     res = await do_remove_all(client, callback.message.chat.id, notify_msg=msg)
     await _edit(msg, remove_report("✅ **Clean Complete!**", res))
     await log_event(client,
