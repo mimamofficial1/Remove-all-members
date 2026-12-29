@@ -532,6 +532,8 @@ async def del_channel(client, message):
         await _log(client, message.from_user, f"➖ **Multipost /delchannel**: `{message.command[1]}`")
 
 
+_TG_MSG_LIMIT = 3800   # Telegram ki 4096 ki hard limit se neeche, HTML tags ke liye margin rakhte hue
+
 async def list_channels(client, message):
     user_id = message.from_user.id
     channels = await _run(_list_channels, user_id)
@@ -540,8 +542,21 @@ async def list_channels(client, message):
     lines = [f"{i}. {html.escape(str(c.get('title') or ''))} — <code>{c['chat_id']}</code>"
              for i, c in enumerate(channels, 1)]
     paused = await _run(_get_paused, user_id)
-    await message.reply("<b>📢 Tumhare Channels</b>\n" + "\n".join(lines) + ("\n\n⏸ Tumhari posting abhi PAUSE hai." if paused else ""),
-                        parse_mode=enums.ParseMode.HTML)
+    footer = "\n\n⏸ Tumhari posting abhi PAUSE hai." if paused else ""
+
+    # Bahut saare channels hon to ek hi message mein Telegram ki 4096-char limit cross ho jaati thi
+    # (MESSAGE_TOO_LONG crash) — isliye zaroorat pade to kayi chhote messages mein baant ke bhejte hain.
+    header = "<b>📢 Tumhare Channels</b>\n"
+    chunks, cur = [], header
+    for line in lines:
+        if len(cur) + len(line) + 1 > _TG_MSG_LIMIT:
+            chunks.append(cur)
+            cur = ""
+        cur += (line + "\n")
+    chunks.append(cur + footer)
+    for chunk in chunks:
+        await message.reply(chunk, parse_mode=enums.ParseMode.HTML)
+        await asyncio.sleep(0.3)
 
 
 async def pause(client, message):
@@ -669,9 +684,8 @@ def setup(app, owner_id, get_db, is_premium_user=None, log_event=None, api_id=No
     has_content = filters.create(lambda _, __, m: bool(m.text or m.media))
 
     async def on_bot_promoted(client, update):
-        """Jab koi "➕ Channel Add Karo" button (ya manually) se bot ko kisi channel mein admin banata
-        hai, us channel ko automatically usi insaan ki multipost list mein jod do — koi /addchannel
-        type karne ki zaroorat nahi."""
+        """Jab koi bot ko kisi channel mein admin banata hai (button se ya manually), channel
+        automatically usi insaan ki multipost list mein jud jata hai — koi extra confirm ki zaroorat nahi."""
         new = update.new_chat_member
         if not new or not client.me or new.user.id != client.me.id:
             return
