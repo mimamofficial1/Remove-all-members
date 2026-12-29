@@ -19,7 +19,7 @@ import multipost          # post once -> all channels, reply /delete -> removed 
 # =========================
 # 🖼️ CONFIGURATION
 # =========================
-START_IMG_URL = "https://files.catbox.moe/5wxw6n.jpg"
+START_IMG_URL = "https://iili.io/LtvWQ6qy.jpg"
 
 API_ID       = int(environ.get("API_ID", 0))
 API_HASH     = environ.get("API_HASH", "")
