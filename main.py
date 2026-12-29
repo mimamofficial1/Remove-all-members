@@ -411,42 +411,62 @@ def restore_schedules(client: Client, loop: asyncio.AbstractEventLoop):
 # =========================
 # 📌 START COMMAND
 # =========================
+COMMANDS_TEXT = (
+    "**📋 Saari Commands**\n\n"
+    "**👑 Owner Commands (PM):**\n"
+    "🔹 `/addpremium <user_id> [days]` — User ko premium do\n"
+    "🔹 `/delpremium <user_id>` — Premium hatao\n"
+    "🔹 `/premiumlist` — Premium users dekho\n\n"
+    "💎 Bot sirf **premium + chat admin** chala sakta hai.\n\n"
+    "**📢 Channel Commands:**\n"
+    "🔹 `/remove_all` — Sabhi members remove karo\n"
+    "🔹 `/unban_all` — Sabhi banned users unban karo\n"
+    "🔹 `/schedule_remove <minutes>` — X mins baad auto remove\n"
+    "🔹 `/cancel_remove` — Scheduled remove cancel karo\n"
+    "🔹 `/check_schedule` — Timer status dekho\n\n"
+    "**🗑️ Message Delete Commands:**\n"
+    "🔹 `/delall` — Channel ke SAARE messages delete karo\n"
+    "🔹 `/delfrom` — Reply karke bhejo, us se aage sab delete\n\n"
+    "**📨 Multi-Post (Owner/Premium):**\n"
+    "🔹 `/mhelp` — Ek post saare channels mein + /delete\n\n"
+    "**⏱️ Auto-Delete:**\n"
+    "🔹 `/settime 10 s` → 10 sec baad delete\n"
+    "🔹 `/settime 5 m` → 5 min baad delete\n"
+    "🔹 `/settime 1 h` → 1 hour baad delete\n"
+    "🔹 `/enable` — Auto-delete on\n"
+    "🔹 `/disable` — Auto-delete off\n"
+    "🔹 `/gettime` — Current delay dekho\n"
+    "🔹 `/id` — Chat ID dekho"
+)
+
+
 @app.on_message(filters.command("start") & filters.private)
 async def start(client, message):
     await message.reply_photo(
         photo=START_IMG_URL,
         caption=(
             "👋 **Hi! I'm the Ultimate Channel Cleaner Bot.**\n\n"
-            "**👑 Owner Commands (PM):**\n"
-            "🔹 `/addpremium <user_id> [days]` — User ko premium do\n"
-            "🔹 `/delpremium <user_id>` — Premium hatao\n"
-            "🔹 `/premiumlist` — Premium users dekho\n\n"
-            "💎 Bot sirf **premium + chat admin** chala sakta hai.\n\n"
-            "**📢 Channel Commands:**\n"
-            "🔹 `/remove_all` — Sabhi members remove karo\n"
-            "🔹 `/unban_all` — Sabhi banned users unban karo\n"
-            "🔹 `/schedule_remove <minutes>` — X mins baad auto remove\n"
-            "🔹 `/cancel_remove` — Scheduled remove cancel karo\n"
-            "🔹 `/check_schedule` — Timer status dekho\n\n"
-            "**🗑️ Message Delete Commands:**\n"
-            "🔹 `/delall` — Channel ke SAARE messages delete karo\n"
-            "🔹 `/delfrom` — Reply karke bhejo, us se aage sab delete\n\n"
-            "**📨 Multi-Post (Owner):**\n"
-            "🔹 `/mhelp` — Ek post saare channels mein + /delete\n\n"
-            "**⏱️ Auto-Delete:**\n"
-            "🔹 `/settime 10 s` → 10 sec baad delete\n"
-            "🔹 `/settime 5 m` → 5 min baad delete\n"
-            "🔹 `/settime 1 h` → 1 hour baad delete\n"
-            "🔹 `/enable` — Auto-delete on\n"
-            "🔹 `/disable` — Auto-delete off\n"
-            "🔹 `/gettime` — Current delay dekho\n"
-            "🔹 `/id` — Chat ID dekho"
+            "Main channels ke members clean karta hoon, auto-delete karta hoon, aur ek post "
+            "se tumhare saare channels mein multipost kar deta hoon.\n\n"
+            "Niche button dabake saari commands dekho, ya seedha `/commands` bhejo."
         ),
         reply_markup=Markup([
+            [Button("📋 Saari Commands", callback_data="show_commands")],
             [Button("👨‍💻 Developer", url="https://t.me/mimam_officialx"),
              Button("📢 Updates",   url="https://t.me/Mrn_Officialx")]
         ])
     )
+
+
+@app.on_message(filters.command(["commands", "help"]) & filters.private)
+async def commands_cmd(client, message):
+    await message.reply(COMMANDS_TEXT)
+
+
+@app.on_callback_query(filters.regex(r"^show_commands$"))
+async def show_commands_cb(client, callback):
+    await callback.answer()
+    await callback.message.reply(COMMANDS_TEXT)
 
 # =========================
 # 🎮 OWNER COMMANDS
