@@ -94,8 +94,9 @@ HELP = (
     "group/channel. And all these commands are <b>only for premium users and the owner</b>.\n\n"
 
     "<b>5️⃣ (Optional) Post from your own premium account</b>\n"
-    "• <code>/gensession</code> — easiest way: the bot asks for your phone number, then the OTP "
-    "code, then your 2FA password if you have one, and builds the session automatically\n"
+    "• <code>/gensession</code> (or the ⚡ Generate Session Now button on <code>/setsession</code>) — "
+    "easiest way: the bot asks for your phone number, then the OTP code, then your 2FA password "
+    "if you have one, and builds the session automatically\n"
     "• or <code>/setsession &lt;session string&gt;</code> — if you already have one from elsewhere\n"
     "Either way, posting then happens <b>from your account instead of the bot</b>. This means "
     "<b>premium (custom) emoji show up correctly in channels</b> too — Telegram doesn't allow "
@@ -614,15 +615,17 @@ async def mhelp(client, message):
 async def set_session(client, message):
     user_id = message.from_user.id
     if len(message.command) < 2:
+        kb = InlineKeyboardMarkup([[InlineKeyboardButton("⚡ Generate Session Now", callback_data="mpgensession")]])
         return await message.reply(
             "Already have a session string? Use: <code>/setsession &lt;session string&gt;</code>\n"
-            "Don't have one? Send <code>/gensession</code> instead — the bot will walk you through "
-            "logging in (phone number → OTP → 2FA if needed) and build it for you.\n\n"
+            "Don't have one? Tap the button below (or send <code>/gensession</code>) — the bot "
+            "will walk you through logging in (phone number → OTP → 2FA if needed) and build it "
+            "for you.\n\n"
             "⚠️ <b>A session string gives full access to your Telegram account</b> — like a login. "
             "Never give it to anyone else, only to this bot. This is needed so posting happens "
             "<b>from your own premium account</b> (not the bot account) — that's the only way "
             "premium (custom) emoji show up correctly in channels.",
-            parse_mode=enums.ParseMode.HTML)
+            parse_mode=enums.ParseMode.HTML, reply_markup=kb)
     session = message.command[1].strip()
     try:
         await message.delete()  # leaving the account's access token in the chat history is risky
@@ -651,12 +654,11 @@ async def set_session(client, message):
     await _log(client, message.from_user, f"🔑 **Multipost /setsession** linked — account: {me.first_name}")
 
 
-async def gen_session(client, message):
+async def _run_gensession_flow(client, chat_id, user_id):
     """Guided login: asks for phone number, then the OTP code, then the 2FA password if the
     account has one — and automatically builds and saves the session string at the end. Same
-    result as /setsession <string>, just without the user needing to generate one elsewhere."""
-    user_id = message.from_user.id
-    chat_id = message.chat.id
+    result as /setsession <string>, just without the user needing to generate one elsewhere.
+    Works the same whether triggered by the /gensession command or the button."""
     ask_filter = filters.text & filters.user(user_id)
 
     async def cancellable_ask(prompt):
@@ -672,9 +674,9 @@ async def gen_session(client, message):
             "Example: `+919876543210`\n\n"
             "Send /cancel anytime to stop.")
     except asyncio.TimeoutError:
-        return await message.reply("⏱ Timed out. Send /gensession to try again.")
+        return await client.send_message(chat_id, "⏱ Timed out. Send /gensession to try again.")
     if phone_msg is None:
-        return await message.reply("❌ Cancelled.")
+        return await client.send_message(chat_id, "❌ Cancelled.")
     phone_number = re.sub(r"[\s\-()]", "", phone_msg.text.strip())
 
     temp_client = Client(f"mp_gen_{user_id}", api_id=_cfg["api_id"], api_hash=_cfg["api_hash"], in_memory=True)
@@ -683,11 +685,11 @@ async def gen_session(client, message):
         try:
             sent_code = await temp_client.send_code(phone_number)
         except PhoneNumberInvalid:
-            return await message.reply("❌ That's not a valid phone number. Send /gensession again and include the country code.")
+            return await client.send_message(chat_id, "❌ That's not a valid phone number. Send /gensession again and include the country code.")
         except FloodWait as e:
-            return await message.reply(f"⏳ Telegram asked us to wait {e.value}s before trying again. Try /gensession later.")
+            return await client.send_message(chat_id, f"⏳ Telegram asked us to wait {e.value}s before trying again. Try /gensession later.")
         except Exception as e:
-            return await message.reply(f"❌ Couldn't send the code ({type(e).__name__}). Try /gensession again.")
+            return await client.send_message(chat_id, f"❌ Couldn't send the code ({type(e).__name__}). Try /gensession again.")
 
         need_2fa = False
         signed_in = False
@@ -699,9 +701,9 @@ async def gen_session(client, message):
                     "⚠️ Send it **with spaces between the digits** (e.g. `1 2 3 4 5`) — sending it "
                     "without spaces lets Telegram auto-detect and invalidate it.")
             except asyncio.TimeoutError:
-                return await message.reply("⏱ Timed out. Send /gensession to try again.")
+                return await client.send_message(chat_id, "⏱ Timed out. Send /gensession to try again.")
             if otp_msg is None:
-                return await message.reply("❌ Cancelled.")
+                return await client.send_message(chat_id, "❌ Cancelled.")
             otp_code = re.sub(r"[\s\-.]", "", otp_msg.text)
             try:
                 await temp_client.sign_in(phone_number=phone_number, phone_code_hash=sent_code.phone_code_hash,
@@ -714,12 +716,12 @@ async def gen_session(client, message):
             except PhoneCodeInvalid:
                 left = 2 - attempt
                 if left <= 0:
-                    return await message.reply("❌ Wrong code 3 times. Send /gensession to try again.")
-                await message.reply(f"❌ Wrong code. {left} attempt(s) left.")
+                    return await client.send_message(chat_id, "❌ Wrong code 3 times. Send /gensession to try again.")
+                await client.send_message(chat_id, f"❌ Wrong code. {left} attempt(s) left.")
             except PhoneCodeExpired:
-                return await message.reply("❌ That code expired. Send /gensession again and reply faster (with spaces).")
+                return await client.send_message(chat_id, "❌ That code expired. Send /gensession again and reply faster (with spaces).")
             except Exception as e:
-                return await message.reply(f"❌ Sign-in error: {type(e).__name__}. Send /gensession to try again.")
+                return await client.send_message(chat_id, f"❌ Sign-in error: {type(e).__name__}. Send /gensession to try again.")
 
         if need_2fa:
             for attempt in range(3):
@@ -729,9 +731,9 @@ async def gen_session(client, message):
                         "Your account has 2FA enabled. Send your cloud password to finish logging in.\n"
                         "(Your message is deleted right away for safety.)")
                 except asyncio.TimeoutError:
-                    return await message.reply("⏱ Timed out. Send /gensession to try again.")
+                    return await client.send_message(chat_id, "⏱ Timed out. Send /gensession to try again.")
                 if pwd_msg is None:
-                    return await message.reply("❌ Cancelled.")
+                    return await client.send_message(chat_id, "❌ Cancelled.")
                 password = pwd_msg.text
                 try:
                     await pwd_msg.delete()
@@ -744,13 +746,13 @@ async def gen_session(client, message):
                 except (PasswordHashInvalid, BadRequest) as e:
                     left = 2 - attempt
                     if left <= 0:
-                        return await message.reply(f"❌ Wrong password 3 times ({type(e).__name__}). Send /gensession to try again.")
-                    await message.reply(f"❌ Wrong password. {left} attempt(s) left.")
+                        return await client.send_message(chat_id, f"❌ Wrong password 3 times ({type(e).__name__}). Send /gensession to try again.")
+                    await client.send_message(chat_id, f"❌ Wrong password. {left} attempt(s) left.")
                 except Exception as e:
-                    return await message.reply(f"❌ 2FA error: {type(e).__name__}. Send /gensession to try again.")
+                    return await client.send_message(chat_id, f"❌ 2FA error: {type(e).__name__}. Send /gensession to try again.")
 
         if not signed_in:
-            return await message.reply("❌ Login didn't complete. Send /gensession to try again.")
+            return await client.send_message(chat_id, "❌ Login didn't complete. Send /gensession to try again.")
 
         session_string = await temp_client.export_session_string()
         me = await temp_client.get_me()
@@ -771,11 +773,37 @@ async def gen_session(client, message):
     await live.start()
     await _run(_set_session, user_id, session_string, me.first_name)
     _user_clients[user_id] = live
-    await message.reply(
-        f"✅ **Logged in as {html.escape(me.first_name)}!** Posting will now happen from this account.\n"
-        f"⚠️ You'll still need to make this account admin in every channel (post + delete right), "
-        f"otherwise <code>/addchannel</code> will fail.", parse_mode=enums.ParseMode.HTML)
-    await _log(client, message.from_user, f"🔑 **Multipost /gensession** completed — account: {me.first_name}")
+
+    # bhejna: khud ko (Saved Messages mein, backup ke liye) aur isi chat mein (taaki user ke paas
+    # copy ho) — dono baar spoiler mein, kyunki ye string account ka poora access deta hai
+    saved_status = "Saved to your multipost settings ✅"
+    try:
+        await live.send_message("me",
+            f"🔐 **Your Multipost Session String**\n\n`{session_string}`\n\n"
+            f"⚠️ _Do not share this with anyone!_")
+        saved_status = "Sent to your Saved Messages, and saved to your multipost settings ✅"
+    except Exception:
+        pass
+
+    await client.send_message(chat_id,
+        f"✅ **User Session Generated & Activated!**\n\n"
+        f"📌 **Status:** {saved_status}\n\n"
+        f"🔑 **Session String (tap to copy):**\n<tg-spoiler><code>{html.escape(session_string)}</code></tg-spoiler>\n\n"
+        f"⚠️ This gives full access to <b>{html.escape(me.first_name)}</b>'s Telegram account — "
+        f"never share it with anyone.\n\n"
+        f"Posting will now happen from this account. You'll still need to make it admin in every "
+        f"channel (post + delete right), otherwise <code>/addchannel</code> will fail.",
+        parse_mode=enums.ParseMode.HTML)
+    await _log(client, me, f"🔑 **Multipost /gensession** completed — account: {me.first_name}")
+
+
+async def gen_session(client, message):
+    await _run_gensession_flow(client, message.chat.id, message.from_user.id)
+
+
+async def on_gensession_button(client, callback):
+    await callback.answer()
+    await _run_gensession_flow(client, callback.message.chat.id, callback.from_user.id)
 
 
 async def del_session(client, message):
@@ -850,6 +878,7 @@ def setup(app, owner_id, get_db, is_premium_user=None, log_event=None, api_id=No
     app.on_message(authorized & filters.command("delete"))(delete_post)
     app.on_message(authorized & filters.command("setsession"))(set_session)
     app.on_message(authorized & filters.command(["gensession", "login"]))(gen_session)
+    app.on_callback_query(filters.regex(r"^mpgensession$") & filters.create(_allowed))(on_gensession_button)
     app.on_message(authorized & filters.command("delsession"))(del_session)
     app.on_message(authorized & filters.command(["mhelp", "multipost"]))(mhelp)
     app.on_message(authorized & not_command & has_content, group=1)(on_post)
